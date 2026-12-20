@@ -49,15 +49,39 @@ export function session() {
   return apiFetch("/api/session");
 }
 
-export function login(password) {
+export function login(username, password) {
   return apiFetch("/api/auth/login", {
     method: "POST",
-    body: { password },
+    body: { username, password },
   });
 }
 
 export function logout() {
   return apiFetch("/api/auth/logout", { method: "POST" });
+}
+
+export function listUsers() {
+  return apiFetch("/api/admin/users");
+}
+
+export function createUser(user) {
+  return apiFetch("/api/admin/users", {
+    method: "POST",
+    body: user,
+  });
+}
+
+export function updateUser(username, user) {
+  return apiFetch(`/api/admin/users/${encodeURIComponent(username)}`, {
+    method: "PUT",
+    body: user,
+  });
+}
+
+export function deleteUser(username) {
+  return apiFetch(`/api/admin/users/${encodeURIComponent(username)}`, {
+    method: "DELETE",
+  });
 }
 
 export function loadConfig() {

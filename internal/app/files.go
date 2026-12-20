@@ -32,8 +32,13 @@ type fileListResponse struct {
 }
 
 func (s *Server) handleListFiles(w http.ResponseWriter, r *http.Request) {
+	_, paths, err := s.requestPaths(r)
+	if err != nil {
+		s.writePathError(w, err)
+		return
+	}
 	rawPath := r.URL.Query().Get("path")
-	relative, absolute, err := s.paths.resolveExisting(rawPath)
+	relative, absolute, err := paths.resolveExisting(rawPath)
 	if err != nil {
 		s.writePathError(w, err)
 		return
@@ -87,7 +92,7 @@ func (s *Server) handleListFiles(w http.ResponseWriter, r *http.Request) {
 		entries = append(entries, fileEntry{
 			Name:            directoryEntry.Name(),
 			Path:            entryRelative,
-			ServerPath:      s.paths.serverPath(entryRelative),
+			ServerPath:      paths.serverPath(entryRelative),
 			Type:            entryType,
 			Size:            entryInfo.Size(),
 			ModifiedAt:      entryInfo.ModTime(),
@@ -109,12 +114,17 @@ func (s *Server) handleListFiles(w http.ResponseWriter, r *http.Request) {
 
 	writeJSON(w, http.StatusOK, fileListResponse{
 		Path:       relative,
-		ServerPath: s.paths.serverPath(relative),
+		ServerPath: paths.serverPath(relative),
 		Entries:    entries,
 	})
 }
 
 func (s *Server) handleCreateFolder(w http.ResponseWriter, r *http.Request) {
+	_, paths, err := s.requestPaths(r)
+	if err != nil {
+		s.writePathError(w, err)
+		return
+	}
 	var request struct {
 		Path string `json:"path"`
 		Name string `json:"name"`
@@ -128,7 +138,7 @@ func (s *Server) handleCreateFolder(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err)
 		return
 	}
-	relativeDirectory, absoluteDirectory, err := s.paths.resolveExisting(request.Path)
+	relativeDirectory, absoluteDirectory, err := paths.resolveExisting(request.Path)
 	if err != nil {
 		s.writePathError(w, err)
 		return
@@ -140,7 +150,7 @@ func (s *Server) handleCreateFolder(w http.ResponseWriter, r *http.Request) {
 	}
 
 	target := filepath.Join(absoluteDirectory, name)
-	if !s.paths.withinRoot(target) {
+	if !paths.withinRoot(target) {
 		writeError(w, http.StatusBadRequest, errInvalidPath)
 		return
 	}
@@ -156,14 +166,19 @@ func (s *Server) handleCreateFolder(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, fileEntry{
 		Name:       name,
 		Path:       relative,
-		ServerPath: s.paths.serverPath(relative),
+		ServerPath: paths.serverPath(relative),
 		Type:       "directory",
 		ModifiedAt: time.Now(),
 	})
 }
 
 func (s *Server) handleContent(w http.ResponseWriter, r *http.Request) {
-	relative, absolute, err := s.paths.resolveExisting(r.URL.Query().Get("path"))
+	_, paths, err := s.requestPaths(r)
+	if err != nil {
+		s.writePathError(w, err)
+		return
+	}
+	relative, absolute, err := paths.resolveExisting(r.URL.Query().Get("path"))
 	if err != nil {
 		s.writePathError(w, err)
 		return

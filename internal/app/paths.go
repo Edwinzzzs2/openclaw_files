@@ -134,6 +134,89 @@ func (p pathResolver) serverPath(relative string) string {
 	return filepath.Join(p.hostPrefix, filepath.FromSlash(relative))
 }
 
+func (p pathResolver) scoped(subRoot string) (pathResolver, error) {
+	if strings.TrimSpace(subRoot) == "" {
+		return p, nil
+	}
+	relative, absolute, err := p.resolve(subRoot)
+	if err != nil {
+		return pathResolver{}, err
+	}
+	if relative == "" {
+		return p, nil
+	}
+	return pathResolver{
+		root:       absolute,
+		hostPrefix: p.serverPath(relative),
+	}, nil
+}
+
+func (p pathResolver) ensureSubdirectory(subRoot string) (string, error) {
+	relative, absolute, err := p.resolve(subRoot)
+	if err != nil {
+		return "", err
+	}
+	if relative == "" {
+		return "", nil
+	}
+	current := p.root
+	for _, segment := range strings.Split(filepath.FromSlash(relative), string(filepath.Separator)) {
+		current = filepath.Join(current, segment)
+		info, err := os.Lstat(current)
+		if err != nil {
+			if os.IsNotExist(err) {
+				break
+			}
+			return "", err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return "", errSymlinkPath
+		}
+		if !info.IsDir() {
+			return "", errors.New("根目录路径已被文件占用")
+		}
+	}
+	if err := os.MkdirAll(absolute, 0o750); err != nil {
+		return "", err
+	}
+	evaluated, err := filepath.EvalSymlinks(absolute)
+	if err != nil {
+		return "", err
+	}
+	if !p.withinRoot(evaluated) {
+		return "", errInvalidPath
+	}
+	return relative, nil
+}
+
+func joinRelativePath(base, rel string) string {
+	base = strings.Trim(strings.TrimSpace(base), "/")
+	rel = strings.Trim(strings.TrimSpace(rel), "/")
+	switch {
+	case base == "":
+		return rel
+	case rel == "":
+		return base
+	default:
+		return base + "/" + rel
+	}
+}
+
+func trimRelativePrefix(full, base string) (string, bool) {
+	full = strings.Trim(strings.TrimSpace(full), "/")
+	base = strings.Trim(strings.TrimSpace(base), "/")
+	if base == "" {
+		return full, true
+	}
+	if full == base {
+		return "", true
+	}
+	if strings.HasPrefix(full, base+"/") {
+		return strings.TrimPrefix(full, base+"/"), true
+	}
+	return "", false
+}
+
 func cleanFileName(name string) (string, error) {
 	name = strings.TrimSpace(name)
 	if name == "" || name == "." || name == ".." {

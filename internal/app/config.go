@@ -14,21 +14,23 @@ const (
 	defaultChunkSize      = int64(2 * 1024 * 1024)
 	defaultMaxUploadSize  = int64(100 * 1024 * 1024 * 1024)
 	defaultMaxPreviewSize = int64(20 * 1024 * 1024)
+	defaultAdminPassword  = "admin"
 )
 
 type Config struct {
-	ListenAddr         string
-	StorageRoot        string
-	HostPathPrefix     string
-	Password           string
-	CookieSecure       bool
-	MaxUploadSize      int64
-	MaxPreviewSize     int64
-	UploadChunkSize    int64
-	LANTransferOrigin  string
-	STUNTransferDomain string
-	STUNWebhookToken   string
-	TransferSigningKey string
+	ListenAddr           string
+	StorageRoot          string
+	HostPathPrefix       string
+	Password             string
+	UsingDefaultPassword bool
+	CookieSecure         bool
+	MaxUploadSize        int64
+	MaxPreviewSize       int64
+	UploadChunkSize      int64
+	LANTransferOrigin    string
+	STUNTransferDomain   string
+	STUNWebhookToken     string
+	TransferSigningKey   string
 }
 
 func LoadConfig() (Config, error) {
@@ -45,6 +47,10 @@ func LoadConfig() (Config, error) {
 		STUNTransferDomain: strings.TrimSpace(os.Getenv("STUN_TRANSFER_DOMAIN")),
 		STUNWebhookToken:   strings.TrimSpace(os.Getenv("STUN_WEBHOOK_TOKEN")),
 		TransferSigningKey: strings.TrimSpace(os.Getenv("TRANSFER_SIGNING_KEY")),
+	}
+	if cfg.Password == "" {
+		cfg.Password = defaultAdminPassword
+		cfg.UsingDefaultPassword = true
 	}
 
 	root, err := filepath.Abs(cfg.StorageRoot)

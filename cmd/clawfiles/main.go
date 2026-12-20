@@ -46,8 +46,8 @@ func main() {
 	log.Printf("ClawFiles listening on %s", cfg.ListenAddr)
 	log.Printf("Storage root: %s", cfg.StorageRoot)
 	log.Printf("Copied path prefix: %s", cfg.HostPathPrefix)
-	if cfg.Password == "" {
-		log.Printf("WARNING: APP_PASSWORD is empty; authentication is disabled")
+	if cfg.UsingDefaultPassword {
+		log.Printf("WARNING: APP_PASSWORD is empty; defaulting admin password to %q (please set APP_PASSWORD)", cfg.Password)
 	}
 
 	err = httpServer.ListenAndServe()

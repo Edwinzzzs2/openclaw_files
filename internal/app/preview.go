@@ -45,7 +45,12 @@ type previewArchiveEntry struct {
 }
 
 func (s *Server) handleStructuredPreview(w http.ResponseWriter, r *http.Request) {
-	_, absolute, err := s.paths.resolveExisting(r.URL.Query().Get("path"))
+	_, paths, err := s.requestPaths(r)
+	if err != nil {
+		s.writePathError(w, err)
+		return
+	}
+	_, absolute, err := paths.resolveExisting(r.URL.Query().Get("path"))
 	if err != nil {
 		s.writePathError(w, err)
 		return

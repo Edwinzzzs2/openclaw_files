@@ -63,7 +63,7 @@ func (r *recentStore) add(entry recentEntry) error {
 	return writeJSONFileAtomic(r.filePath, filtered, 0o600)
 }
 
-func (r *recentStore) list(limit int) ([]recentEntry, error) {
+func (r *recentStore) list(limit int, rootPath string) ([]recentEntry, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
@@ -77,11 +77,15 @@ func (r *recentStore) list(limit int) ([]recentEntry, error) {
 		if err != nil {
 			continue
 		}
+		userRelative, ok := trimRelativePrefix(relative, rootPath)
+		if !ok || userRelative == "" {
+			continue
+		}
 		info, err := os.Stat(absolute)
 		if err != nil || !info.Mode().IsRegular() {
 			continue
 		}
-		entry.Path = relative
+		entry.Path = userRelative
 		entry.ServerPath = r.paths.serverPath(relative)
 		entry.Name = filepath.Base(absolute)
 		entry.Size = info.Size()
@@ -152,8 +156,13 @@ func (r *recentStore) readUnlocked() ([]recentEntry, error) {
 }
 
 func (s *Server) handleRecent(w http.ResponseWriter, r *http.Request) {
+	principal, _, err := s.requestPaths(r)
+	if err != nil {
+		s.writePathError(w, err)
+		return
+	}
 	limit := 50
-	entries, err := s.recent.list(limit)
+	entries, err := s.recent.list(limit, principal.RootPath)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, errors.New("无法读取最近上传记录"))
 		return

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
-  <meta name="theme-color" content="#f5f7f8" />
+  <meta name="theme-color" content="#f5f5f7" />
   <meta name="description" content="上传文件到服务器并复制绝对路径" />
   <link rel="manifest" href="/manifest.webmanifest" />
   <link rel="icon" href="/icon.svg" type="image/svg+xml" />
@@ -13,9 +13,19 @@
 <body>
   <section class="login-screen" id="login-screen" hidden>
     <form class="login-panel" id="login-form">
-      <div class="brand login-brand">claw<span>files</span></div>
-      <h1>登录到文件服务</h1>
-      <p>输入服务器设置的访问密码。</p>
+      <div class="login-glyph" aria-hidden="true">
+        <svg viewBox="0 0 24 24">
+          <path d="M3.5 7.5h6l1.7 2H20.5v8.75A1.75 1.75 0 0 1 18.75 20H5.25A1.75 1.75 0 0 1 3.5 18.25V7.5Z"/>
+          <path d="M3.5 7.5V5.75A1.75 1.75 0 0 1 5.25 4h4l2 2.25h7.5"/>
+        </svg>
+      </div>
+      <div class="brand login-brand">Claw<span>Files</span></div>
+      <h1>登录到文件空间</h1>
+      <p>使用分配的账号登录，管理员默认账号为 admin。</p>
+      <label class="field">
+        <span>用户名</span>
+        <input id="username-input" type="text" autocomplete="username" placeholder="admin" value="admin" required />
+      </label>
       <label class="field">
         <span>密码</span>
         <input id="password-input" type="password" autocomplete="current-password" required autofocus />
@@ -37,12 +47,14 @@
           <button class="nav-button active" type="button" data-view="uploads">上传</button>
           <button class="nav-button" type="button" data-view="files">文件</button>
           <button class="nav-button" type="button" data-view="recent">最近</button>
+          <button class="nav-button" type="button" data-view="users" data-admin-only hidden>权限</button>
         </nav>
         <div class="topbar-spacer"></div>
         <label class="search-wrap" id="search-wrap">
           <span class="sr-only">搜索当前目录</span>
           <input class="search" id="search-input" type="search" placeholder="搜索当前目录" />
         </label>
+        <span class="user-badge" id="current-user-badge" hidden></span>
         <button class="icon-button" id="theme-button" type="button" aria-label="切换主题">◐</button>
         <button class="text-button" id="logout-button" type="button">退出</button>
       </div>
@@ -163,6 +175,33 @@
           <div class="loading-state" id="recent-loading" hidden>正在读取记录</div>
         </section>
       </section>
+
+      <section class="view" id="users-view" data-view-panel="users">
+        <header class="page-heading">
+          <div class="heading-copy">
+            <h1>权限管理</h1>
+            <p>配置登录用户以及每个用户可见的独立根目录，目录不存在时会自动创建。</p>
+          </div>
+          <div class="page-actions">
+            <button class="button" id="refresh-users-button" type="button">刷新</button>
+            <button class="button primary" id="new-user-button" type="button">新建用户</button>
+          </div>
+        </header>
+        <section class="file-panel" aria-label="用户列表">
+          <div class="file-header users-header" aria-hidden="true">
+            <span>用户</span>
+            <span>角色</span>
+            <span>可见根目录</span>
+            <span>操作</span>
+          </div>
+          <div id="users-list"></div>
+          <div class="empty-state" id="users-empty" hidden>
+            <strong>暂无可管理用户</strong>
+            <span>点击右上角“新建用户”添加账号。</span>
+          </div>
+          <div class="loading-state" id="users-loading" hidden>正在读取用户</div>
+        </section>
+      </section>
     </main>
 
     <aside class="selection-bar" id="selection-bar" aria-live="polite" hidden>
@@ -194,6 +233,10 @@
       <button type="button" data-view="recent">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 6.5V3.75M4.5 3.75h2.75M4.5 3.75l2.4 2.4A8 8 0 1 1 4 12"/><path d="M12 7.5V12l3 2"/></svg>
         <span>最近</span>
+      </button>
+      <button type="button" data-view="users" data-admin-only hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+        <span>权限</span>
       </button>
     </nav>
   </div>
@@ -309,6 +352,65 @@
       <button class="button" type="button" data-close-dialog="download-dialog">取消</button>
       <button class="button" id="download-direct-button" type="button" hidden>使用系统下载</button>
       <button class="button primary" id="download-save-button" type="button" hidden>存储到“文件”</button>
+    </footer>
+  </dialog>
+
+  <dialog class="dialog small-dialog" id="user-dialog">
+    <form method="dialog" id="user-form">
+      <header class="dialog-header">
+        <strong id="user-dialog-title">新建用户</strong>
+        <button class="icon-button" type="button" data-close-dialog="user-dialog" aria-label="关闭">×</button>
+      </header>
+      <label class="field">
+        <span>用户名</span>
+        <input id="user-username-input" type="text" maxlength="64" autocomplete="off" placeholder="例如 alice" required />
+      </label>
+      <label class="field">
+        <span id="user-password-label">密码</span>
+        <input id="user-password-input" type="password" maxlength="256" autocomplete="new-password" placeholder="至少 4 位" />
+      </label>
+      <label class="field">
+        <span>角色</span>
+        <select id="user-role-select">
+          <option value="user">普通用户（仅可见指定根目录）</option>
+          <option value="admin">管理员（全部目录与权限管理）</option>
+        </select>
+      </label>
+      <div class="field" id="user-root-field">
+        <span>可见根目录（相对存储根）</span>
+        <div class="root-path-input-row">
+          <input id="user-root-input" type="text" placeholder="留空表示整个根目录，例如 team/alice" />
+          <button class="button" id="user-pick-root-button" type="button">选择</button>
+        </div>
+        <small class="field-hint">支持手动输入新目录路径，保存时如不存在将自动创建。</small>
+      </div>
+      <label class="checkbox-field" id="user-disabled-field">
+        <input id="user-disabled-checkbox" type="checkbox" />
+        <span>禁用此账号（禁用后无法登录）</span>
+      </label>
+      <p class="form-error" id="user-form-error" role="alert"></p>
+      <footer class="dialog-footer">
+        <button class="button" type="button" data-close-dialog="user-dialog">取消</button>
+        <button class="button primary" id="user-submit-button" type="submit">保存</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <dialog class="dialog small-dialog delete-dialog" id="delete-user-dialog">
+    <header class="dialog-header">
+      <div>
+        <strong>删除用户</strong>
+        <span>仅移除登录权限，不会删除磁盘文件</span>
+      </div>
+      <button class="icon-button" type="button" data-close-dialog="delete-user-dialog" aria-label="关闭">×</button>
+    </header>
+    <div class="delete-dialog-body">
+      <p id="delete-user-summary"></p>
+      <p class="delete-warning">该用户的会话将立即失效，但其目录内的文件会保留在服务器上。</p>
+    </div>
+    <footer class="dialog-footer delete-dialog-footer">
+      <button class="button" type="button" data-close-dialog="delete-user-dialog">取消</button>
+      <button class="button danger" id="confirm-delete-user-button" type="button">确认删除</button>
     </footer>
   </dialog>
 

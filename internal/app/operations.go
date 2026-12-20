@@ -16,6 +16,11 @@ type pathRemap struct {
 }
 
 func (s *Server) handleRenameSelection(w http.ResponseWriter, r *http.Request) {
+	principal, paths, err := s.requestPaths(r)
+	if err != nil {
+		s.writePathError(w, err)
+		return
+	}
 	var request struct {
 		Directory string `json:"directory"`
 		Path      string `json:"path"`
@@ -30,7 +35,7 @@ func (s *Server) handleRenameSelection(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err)
 		return
 	}
-	targets, err := s.resolveSelectionTargets(request.Directory, []string{request.Path})
+	targets, err := s.resolveSelectionTargets(paths, request.Directory, []string{request.Path})
 	if err != nil {
 		s.writeSelectionError(w, err)
 		return
@@ -42,7 +47,7 @@ func (s *Server) handleRenameSelection(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, errors.New("新名称与当前名称相同"))
 		return
 	}
-	_, newAbsolute, err := s.paths.resolveParent(newRelative)
+	_, newAbsolute, err := paths.resolveParent(newRelative)
 	if err != nil {
 		s.writePathError(w, err)
 		return
@@ -62,17 +67,25 @@ func (s *Server) handleRenameSelection(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, errors.New("无法重命名所选项目"))
 		return
 	}
-	if err := s.recent.remapPaths([]pathRemap{{From: target.relative, To: newRelative}}); err != nil {
+	if err := s.recent.remapPaths([]pathRemap{{
+		From: joinRelativePath(principal.RootPath, target.relative),
+		To:   joinRelativePath(principal.RootPath, newRelative),
+	}}); err != nil {
 		log.Printf("update recent paths after rename: %v", err)
 	}
 	writeJSON(w, http.StatusOK, map[string]string{
 		"name":       name,
 		"path":       newRelative,
-		"serverPath": s.paths.serverPath(newRelative),
+		"serverPath": paths.serverPath(newRelative),
 	})
 }
 
 func (s *Server) handleMoveSelection(w http.ResponseWriter, r *http.Request) {
+	principal, paths, err := s.requestPaths(r)
+	if err != nil {
+		s.writePathError(w, err)
+		return
+	}
 	var request struct {
 		Directory   string   `json:"directory"`
 		Paths       []string `json:"paths"`
@@ -82,12 +95,12 @@ func (s *Server) handleMoveSelection(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, errors.New("移动请求格式错误"))
 		return
 	}
-	targets, err := s.resolveSelectionTargets(request.Directory, request.Paths)
+	targets, err := s.resolveSelectionTargets(paths, request.Directory, request.Paths)
 	if err != nil {
 		s.writeSelectionError(w, err)
 		return
 	}
-	destination, destinationAbsolute, err := s.paths.resolveExisting(request.Destination)
+	destination, destinationAbsolute, err := paths.resolveExisting(request.Destination)
 	if err != nil {
 		s.writePathError(w, err)
 		return
@@ -97,7 +110,7 @@ func (s *Server) handleMoveSelection(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, errors.New("移动目标目录不存在"))
 		return
 	}
-	currentDirectory, _, err := s.paths.resolveExisting(request.Directory)
+	currentDirectory, _, err := paths.resolveExisting(request.Directory)
 	if err != nil {
 		s.writePathError(w, err)
 		return
@@ -123,7 +136,7 @@ func (s *Server) handleMoveSelection(w http.ResponseWriter, r *http.Request) {
 		}
 		name := filepath.Base(target.absolute)
 		toRelative := filepath.ToSlash(filepath.Join(destination, name))
-		_, toAbsolute, err := s.paths.resolveParent(toRelative)
+		_, toAbsolute, err := paths.resolveParent(toRelative)
 		if err != nil {
 			s.writePathError(w, err)
 			return
@@ -165,8 +178,8 @@ func (s *Server) handleMoveSelection(w http.ResponseWriter, r *http.Request) {
 	response := make([]map[string]string, 0, len(moved))
 	for _, operation := range moved {
 		remaps = append(remaps, pathRemap{
-			From: operation.fromRelative,
-			To:   operation.toRelative,
+			From: joinRelativePath(principal.RootPath, operation.fromRelative),
+			To:   joinRelativePath(principal.RootPath, operation.toRelative),
 		})
 		response = append(response, map[string]string{
 			"from": operation.fromRelative,

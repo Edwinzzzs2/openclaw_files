@@ -15,6 +15,11 @@ import (
 const maxExtractFiles = 10000
 
 func (s *Server) handleExtractSelection(w http.ResponseWriter, r *http.Request) {
+	_, paths, err := s.requestPaths(r)
+	if err != nil {
+		s.writePathError(w, err)
+		return
+	}
 	var request struct {
 		Directory string `json:"directory"`
 		Path      string `json:"path"`
@@ -23,7 +28,7 @@ func (s *Server) handleExtractSelection(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusBadRequest, errors.New("解压请求格式错误"))
 		return
 	}
-	targets, err := s.resolveSelectionTargets(request.Directory, []string{request.Path})
+	targets, err := s.resolveSelectionTargets(paths, request.Directory, []string{request.Path})
 	if err != nil {
 		s.writeSelectionError(w, err)
 		return
@@ -46,7 +51,7 @@ func (s *Server) handleExtractSelection(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	_, directoryAbsolute, err := s.paths.resolveExisting(request.Directory)
+	directoryRelative, directoryAbsolute, err := paths.resolveExisting(request.Directory)
 	if err != nil {
 		s.writePathError(w, err)
 		return
@@ -54,7 +59,7 @@ func (s *Server) handleExtractSelection(w http.ResponseWriter, r *http.Request) 
 	baseName := strings.TrimSuffix(target.info.Name(), filepath.Ext(target.info.Name()))
 	outputName, outputRelative, outputAbsolute, err := createExtractDirectory(
 		directoryAbsolute,
-		request.Directory,
+		directoryRelative,
 		baseName,
 	)
 	if err != nil {
@@ -86,7 +91,7 @@ func (s *Server) handleExtractSelection(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"name":       outputName,
 		"path":       outputRelative,
-		"serverPath": s.paths.serverPath(outputRelative),
+		"serverPath": paths.serverPath(outputRelative),
 		"files":      fileCount,
 		"size":       totalSize,
 	})

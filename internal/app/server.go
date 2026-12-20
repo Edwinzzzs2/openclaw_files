@@ -16,6 +16,7 @@ import (
 type Server struct {
 	config         Config
 	paths          pathResolver
+	users          *userStore
 	auth           *authenticator
 	recent         *recentStore
 	uploads        *uploadManager
@@ -35,11 +36,16 @@ func NewServer(config Config) (http.Handler, error) {
 	}
 
 	paths := newPathResolver(config.StorageRoot, config.HostPathPrefix)
+	users, err := newUserStore(metadataDirectory, paths)
+	if err != nil {
+		return nil, err
+	}
 	recent := newRecentStore(metadataDirectory, paths, config.MaxPreviewSize)
 	server := &Server{
 		config:         config,
 		paths:          paths,
-		auth:           newAuthenticator(config.Password, config.CookieSecure),
+		users:          users,
+		auth:           newAuthenticator(config.Password, config.CookieSecure, users),
 		recent:         recent,
 		archiveTickets: newArchiveTicketStore(),
 	}
@@ -71,23 +77,38 @@ func (s *Server) routes() http.Handler {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
 	mux.HandleFunc("GET /api/session", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]bool{
-			"authenticated": s.auth.authenticated(r),
+		principal, ok := s.auth.authenticate(r)
+		payload := map[string]any{
+			"authenticated": ok,
 			"authRequired":  s.auth.enabled(),
-		})
+		}
+		if ok {
+			payload["user"] = s.users.viewForPrincipal(principal)
+		}
+		writeJSON(w, http.StatusOK, payload)
 	})
 	mux.HandleFunc("POST /api/auth/login", s.auth.login)
 	mux.HandleFunc("POST /api/auth/logout", func(w http.ResponseWriter, _ *http.Request) {
 		s.auth.logout(w)
 	})
-	mux.HandleFunc("GET /api/config", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("GET /api/config", func(w http.ResponseWriter, r *http.Request) {
+		_, paths, err := s.requestPaths(r)
+		if err != nil {
+			s.writePathError(w, err)
+			return
+		}
 		writeJSON(w, http.StatusOK, map[string]any{
-			"hostPathPrefix": s.config.HostPathPrefix,
+			"hostPathPrefix": paths.serverPath(""),
 			"maxUploadSize":  s.config.MaxUploadSize,
 			"maxPreviewSize": s.config.MaxPreviewSize,
 			"chunkSize":      s.config.UploadChunkSize,
 		})
 	})
+
+	mux.HandleFunc("GET /api/admin/users", s.handleListUsers)
+	mux.HandleFunc("POST /api/admin/users", s.handleCreateUser)
+	mux.HandleFunc("PUT /api/admin/users/{username}", s.handleUpdateUser)
+	mux.HandleFunc("DELETE /api/admin/users/{username}", s.handleDeleteUser)
 
 	mux.HandleFunc("GET /api/files", s.handleListFiles)
 	mux.HandleFunc("POST /api/selection/delete", s.handleDeleteSelection)
@@ -130,11 +151,12 @@ func (s *Server) routes() http.Handler {
 func (s *Server) requireAuthentication(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/transfer/content" || strings.HasPrefix(r.URL.Path, "/selection/archive/") {
-			if !s.auth.authenticated(r) {
+			principal, ok := s.auth.authenticate(r)
+			if !ok {
 				writeError(w, http.StatusUnauthorized, errors.New("请先登录"))
 				return
 			}
-			next.ServeHTTP(w, r)
+			next.ServeHTTP(w, withPrincipal(r, principal))
 			return
 		}
 		if !strings.HasPrefix(r.URL.Path, "/api/") {
@@ -146,12 +168,34 @@ func (s *Server) requireAuthentication(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		if !s.auth.authenticated(r) && !s.authorizeTransferRequest(r) {
-			writeError(w, http.StatusUnauthorized, errors.New("请先登录"))
+		if principal, ok := s.auth.authenticate(r); ok {
+			next.ServeHTTP(w, withPrincipal(r, principal))
 			return
 		}
-		next.ServeHTTP(w, r)
+		if principal, ok := s.authorizeTransferRequest(r); ok {
+			next.ServeHTTP(w, withPrincipal(r, principal))
+			return
+		}
+		writeError(w, http.StatusUnauthorized, errors.New("请先登录"))
 	})
+}
+
+func (s *Server) requestPaths(r *http.Request) (authPrincipal, pathResolver, error) {
+	principal, ok := principalFromRequest(r)
+	if !ok {
+		return authPrincipal{}, pathResolver{}, errors.New("请先登录")
+	}
+	if principal.RootPath == "" {
+		return principal, s.paths, nil
+	}
+	if _, err := s.paths.ensureSubdirectory(principal.RootPath); err != nil {
+		return authPrincipal{}, pathResolver{}, err
+	}
+	scoped, err := s.paths.scoped(principal.RootPath)
+	if err != nil {
+		return authPrincipal{}, pathResolver{}, err
+	}
+	return principal, scoped, nil
 }
 
 func requireApplicationRequestHeader(next http.Handler) http.Handler {

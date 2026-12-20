@@ -35,6 +35,8 @@ type selectionTarget struct {
 }
 
 type archiveTicket struct {
+	owner     string
+	rootPath  string
 	directory string
 	paths     []string
 	expiresAt time.Time
@@ -49,7 +51,7 @@ func newArchiveTicketStore() *archiveTicketStore {
 	return &archiveTicketStore{tickets: make(map[string]archiveTicket)}
 }
 
-func (s *archiveTicketStore) create(directory string, paths []string) (string, error) {
+func (s *archiveTicketStore) create(owner, rootPath, directory string, paths []string) (string, error) {
 	id, err := randomID()
 	if err != nil {
 		return "", err
@@ -74,6 +76,8 @@ func (s *archiveTicketStore) create(directory string, paths []string) (string, e
 		delete(s.tickets, oldestID)
 	}
 	s.tickets[id] = archiveTicket{
+		owner:     owner,
+		rootPath:  rootPath,
 		directory: directory,
 		paths:     append([]string(nil), paths...),
 		expiresAt: now.Add(archiveTicketLifetime),
@@ -95,21 +99,26 @@ func (s *archiveTicketStore) get(id string) (archiveTicket, bool) {
 }
 
 func (s *Server) handlePrepareSelectionArchive(w http.ResponseWriter, r *http.Request) {
+	principal, paths, err := s.requestPaths(r)
+	if err != nil {
+		s.writePathError(w, err)
+		return
+	}
 	var request selectionRequest
 	if err := decodeJSON(w, r, &request); err != nil {
 		writeError(w, http.StatusBadRequest, errors.New("下载选择格式错误"))
 		return
 	}
-	targets, err := s.resolveSelectionTargets(request.Directory, request.Paths)
+	targets, err := s.resolveSelectionTargets(paths, request.Directory, request.Paths)
 	if err != nil {
 		s.writeSelectionError(w, err)
 		return
 	}
-	paths := make([]string, 0, len(targets))
+	targetPaths := make([]string, 0, len(targets))
 	for _, target := range targets {
-		paths = append(paths, target.relative)
+		targetPaths = append(targetPaths, target.relative)
 	}
-	id, err := s.archiveTickets.create(request.Directory, paths)
+	id, err := s.archiveTickets.create(principal.Username, principal.RootPath, request.Directory, targetPaths)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, errors.New("无法准备下载"))
 		return
@@ -120,6 +129,11 @@ func (s *Server) handlePrepareSelectionArchive(w http.ResponseWriter, r *http.Re
 }
 
 func (s *Server) handleDownloadSelectionArchive(w http.ResponseWriter, r *http.Request) {
+	principal, ok := principalFromRequest(r)
+	if !ok {
+		writeError(w, http.StatusUnauthorized, errors.New("请先登录"))
+		return
+	}
 	id := r.PathValue("id")
 	if !validUploadID(id) {
 		writeError(w, http.StatusNotFound, errors.New("下载任务不存在或已过期"))
@@ -130,7 +144,16 @@ func (s *Server) handleDownloadSelectionArchive(w http.ResponseWriter, r *http.R
 		writeError(w, http.StatusNotFound, errors.New("下载任务不存在或已过期"))
 		return
 	}
-	targets, err := s.resolveSelectionTargets(ticket.directory, ticket.paths)
+	if !principal.FromToken && !principal.isAdmin() && ticket.owner != principal.Username {
+		writeError(w, http.StatusNotFound, errors.New("下载任务不存在或已过期"))
+		return
+	}
+	paths, err := s.paths.scoped(ticket.rootPath)
+	if err != nil {
+		s.writePathError(w, err)
+		return
+	}
+	targets, err := s.resolveSelectionTargets(paths, ticket.directory, ticket.paths)
 	if err != nil {
 		s.writeSelectionError(w, err)
 		return
@@ -146,7 +169,7 @@ func (s *Server) handleDownloadSelectionArchive(w http.ResponseWriter, r *http.R
 
 	writer := zip.NewWriter(w)
 	for _, target := range targets {
-		if err := s.writeArchiveTarget(writer, target); err != nil {
+		if err := s.writeArchiveTarget(paths, writer, target); err != nil {
 			log.Printf("stream selection archive: %v", err)
 			_ = writer.Close()
 			return
@@ -158,6 +181,11 @@ func (s *Server) handleDownloadSelectionArchive(w http.ResponseWriter, r *http.R
 }
 
 func (s *Server) handleSelectionArchivePlan(w http.ResponseWriter, r *http.Request) {
+	principal, ok := principalFromRequest(r)
+	if !ok {
+		writeError(w, http.StatusUnauthorized, errors.New("请先登录"))
+		return
+	}
 	var request struct {
 		ID string `json:"id"`
 	}
@@ -165,7 +193,8 @@ func (s *Server) handleSelectionArchivePlan(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusBadRequest, errors.New("下载任务无效"))
 		return
 	}
-	if _, ok := s.archiveTickets.get(request.ID); !ok {
+	ticket, ok := s.archiveTickets.get(request.ID)
+	if !ok || (!principal.isAdmin() && ticket.owner != principal.Username) {
 		writeError(w, http.StatusNotFound, errors.New("下载任务不存在或已过期"))
 		return
 	}
@@ -174,7 +203,7 @@ func (s *Server) handleSelectionArchivePlan(w http.ResponseWriter, r *http.Reque
 	directURL := ""
 	_, endpoint := s.transfer.snapshot()
 	if s.config.LANTransferOrigin != "" || endpoint != "" {
-		token := s.transfer.signToken("archive", request.ID, contentTokenLifetime)
+		token := s.transfer.signToken("archive", request.ID, ticket.owner, ticket.rootPath, contentTokenLifetime)
 		transferPath := fallbackURL + "?transfer_token=" + url.QueryEscape(token)
 		if s.config.LANTransferOrigin != "" {
 			lanURL = s.config.LANTransferOrigin + transferPath
@@ -191,19 +220,24 @@ func (s *Server) handleSelectionArchivePlan(w http.ResponseWriter, r *http.Reque
 }
 
 func (s *Server) handleDeleteSelection(w http.ResponseWriter, r *http.Request) {
+	_, paths, err := s.requestPaths(r)
+	if err != nil {
+		s.writePathError(w, err)
+		return
+	}
 	var request selectionRequest
 	if err := decodeJSON(w, r, &request); err != nil {
 		writeError(w, http.StatusBadRequest, errors.New("删除选择格式错误"))
 		return
 	}
-	targets, err := s.resolveSelectionTargets(request.Directory, request.Paths)
+	targets, err := s.resolveSelectionTargets(paths, request.Directory, request.Paths)
 	if err != nil {
 		s.writeSelectionError(w, err)
 		return
 	}
 	deleted := make([]string, 0, len(targets))
 	for _, target := range targets {
-		relative, absolute, err := s.paths.resolveExisting(target.relative)
+		relative, absolute, err := paths.resolveExisting(target.relative)
 		if err != nil {
 			s.writeSelectionError(w, err)
 			return
@@ -226,14 +260,14 @@ func (s *Server) handleDeleteSelection(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"deleted": deleted})
 }
 
-func (s *Server) resolveSelectionTargets(rawDirectory string, rawPaths []string) ([]selectionTarget, error) {
+func (s *Server) resolveSelectionTargets(paths pathResolver, rawDirectory string, rawPaths []string) ([]selectionTarget, error) {
 	if len(rawPaths) == 0 {
 		return nil, errors.New("请至少选择一个文件或文件夹")
 	}
 	if len(rawPaths) > maxSelectionItems {
 		return nil, fmt.Errorf("一次最多选择 %d 项", maxSelectionItems)
 	}
-	directory, absoluteDirectory, err := s.paths.resolveExisting(rawDirectory)
+	directory, absoluteDirectory, err := paths.resolveExisting(rawDirectory)
 	if err != nil {
 		return nil, err
 	}
@@ -247,7 +281,7 @@ func (s *Server) resolveSelectionTargets(rawDirectory string, rawPaths []string)
 
 	byPath := make(map[string]selectionTarget, len(rawPaths))
 	for _, rawPath := range rawPaths {
-		relative, absolute, err := s.paths.resolveExisting(rawPath)
+		relative, absolute, err := paths.resolveExisting(rawPath)
 		if err != nil {
 			return nil, err
 		}
@@ -302,7 +336,7 @@ func (s *Server) resolveSelectionTargets(rawDirectory string, rawPaths []string)
 	return filtered, nil
 }
 
-func (s *Server) writeArchiveTarget(writer *zip.Writer, target selectionTarget) error {
+func (s *Server) writeArchiveTarget(paths pathResolver, writer *zip.Writer, target selectionTarget) error {
 	archiveRoot := path.Base(target.relative)
 	if target.info.Mode().IsRegular() {
 		return writeArchiveFile(writer, target.absolute, archiveRoot, target.info)
@@ -311,7 +345,7 @@ func (s *Server) writeArchiveTarget(writer *zip.Writer, target selectionTarget) 
 		if walkErr != nil {
 			return walkErr
 		}
-		if !s.paths.withinRoot(currentPath) {
+		if !paths.withinRoot(currentPath) {
 			return errInvalidPath
 		}
 		if entry.Type()&os.ModeSymlink != 0 {

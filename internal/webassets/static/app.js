@@ -2,10 +2,13 @@ import {
   APIError,
   contentURL,
   createFolder,
+  createUser,
   deleteSelection,
+  deleteUser,
   downloadURL,
   extractSelection,
   listFiles,
+  listUsers,
   loadRecent,
   loadStructuredPreview,
   loadTransferStatus,
@@ -16,6 +19,7 @@ import {
   probeTransferEndpoint,
   renameSelection,
   session,
+  updateUser,
 } from "./api.js";
 import { UploadQueue } from "./uploads.js";
 
@@ -26,6 +30,10 @@ const STUN_STATUS_TIMEOUT = 7000;
 const IOS_NATIVE_SAVE_LIMIT = 64 * 1024 * 1024;
 
 const state = {
+  user: null,
+  users: [],
+  editingUser: null,
+  deletingUsername: "",
   currentPath: "",
   entries: [],
   uploadTarget: "",
@@ -46,10 +54,12 @@ const elements = {
   loginScreen: document.querySelector("#login-screen"),
   loginForm: document.querySelector("#login-form"),
   loginError: document.querySelector("#login-error"),
+  usernameInput: document.querySelector("#username-input"),
   passwordInput: document.querySelector("#password-input"),
   appShell: document.querySelector("#app-shell"),
   transferStatus: document.querySelector("#transfer-status"),
   transferStatusText: document.querySelector("#transfer-status-text"),
+  currentUserBadge: document.querySelector("#current-user-badge"),
   logoutButton: document.querySelector("#logout-button"),
   themeButton: document.querySelector("#theme-button"),
   searchWrap: document.querySelector("#search-wrap"),
@@ -83,6 +93,28 @@ const elements = {
   recentEmpty: document.querySelector("#recent-empty"),
   recentLoading: document.querySelector("#recent-loading"),
   refreshRecentButton: document.querySelector("#refresh-recent-button"),
+  usersList: document.querySelector("#users-list"),
+  usersEmpty: document.querySelector("#users-empty"),
+  usersLoading: document.querySelector("#users-loading"),
+  refreshUsersButton: document.querySelector("#refresh-users-button"),
+  newUserButton: document.querySelector("#new-user-button"),
+  userDialog: document.querySelector("#user-dialog"),
+  userForm: document.querySelector("#user-form"),
+  userDialogTitle: document.querySelector("#user-dialog-title"),
+  userUsernameInput: document.querySelector("#user-username-input"),
+  userPasswordLabel: document.querySelector("#user-password-label"),
+  userPasswordInput: document.querySelector("#user-password-input"),
+  userRoleSelect: document.querySelector("#user-role-select"),
+  userRootField: document.querySelector("#user-root-field"),
+  userRootInput: document.querySelector("#user-root-input"),
+  userPickRootButton: document.querySelector("#user-pick-root-button"),
+  userDisabledField: document.querySelector("#user-disabled-field"),
+  userDisabledCheckbox: document.querySelector("#user-disabled-checkbox"),
+  userFormError: document.querySelector("#user-form-error"),
+  userSubmitButton: document.querySelector("#user-submit-button"),
+  deleteUserDialog: document.querySelector("#delete-user-dialog"),
+  deleteUserSummary: document.querySelector("#delete-user-summary"),
+  confirmDeleteUserButton: document.querySelector("#confirm-delete-user-button"),
   previewDialog: document.querySelector("#preview-dialog"),
   previewTitle: document.querySelector("#preview-title"),
   previewMeta: document.querySelector("#preview-meta"),
@@ -136,7 +168,7 @@ async function initialize() {
       showLogin();
       return;
     }
-    await enterApplication();
+    await enterApplication(currentSession.user || null);
   } catch (error) {
     showLogin(error?.message || "无法连接服务器");
   }
@@ -155,6 +187,13 @@ function bindEvents() {
   });
   elements.refreshFilesButton.addEventListener("click", () => loadDirectory(state.currentPath));
   elements.refreshRecentButton.addEventListener("click", refreshRecent);
+  elements.refreshUsersButton.addEventListener("click", refreshUsers);
+  elements.newUserButton.addEventListener("click", openCreateUserDialog);
+  elements.usersList.addEventListener("click", handleUserAction);
+  elements.userForm.addEventListener("submit", handleSaveUser);
+  elements.userRoleSelect.addEventListener("change", syncUserRoleFields);
+  elements.userPickRootButton.addEventListener("click", openUserRootPicker);
+  elements.confirmDeleteUserButton.addEventListener("click", confirmDeleteUser);
   elements.chooseTargetButton.addEventListener("click", openFolderPicker);
   elements.filePicker.addEventListener("change", () => {
     addSelectedFiles(elements.filePicker.files);
@@ -200,7 +239,7 @@ function bindEvents() {
   window.addEventListener("clawfiles:auth-required", () => showLogin("登录状态已失效"));
   window.addEventListener("hashchange", () => {
     const requested = location.hash.replace(/^#/, "");
-    if (["files", "uploads", "recent"].includes(requested)) {
+    if (allowedViews().includes(requested)) {
       switchView(requested, false);
     }
   });
@@ -277,9 +316,10 @@ async function handleLogin(event) {
   const submitButton = elements.loginForm.querySelector('button[type="submit"]');
   submitButton.disabled = true;
   try {
-    await login(elements.passwordInput.value);
+    const username = elements.usernameInput.value.trim() || "admin";
+    const result = await login(username, elements.passwordInput.value);
     elements.passwordInput.value = "";
-    await enterApplication();
+    await enterApplication(result?.user || null);
   } catch (error) {
     elements.loginError.textContent = error?.message || "登录失败";
     elements.passwordInput.select();
@@ -296,12 +336,44 @@ async function handleLogout() {
   }
 }
 
-async function enterApplication() {
+function isAdmin() {
+  return state.user?.role === "admin";
+}
+
+function allowedViews() {
+  return isAdmin()
+    ? ["files", "uploads", "recent", "users"]
+    : ["files", "uploads", "recent"];
+}
+
+function applyUserState(user) {
+  state.user = user || null;
+  const admin = isAdmin();
+  document.querySelectorAll("[data-admin-only]").forEach((node) => {
+    node.hidden = !admin;
+  });
+  if (state.user?.username) {
+    elements.currentUserBadge.textContent = state.user.username;
+    elements.currentUserBadge.title = state.user.serverRootPath
+      ? `当前用户: ${state.user.username}\n根目录: ${state.user.serverRootPath}`
+      : `当前用户: ${state.user.username}`;
+    elements.currentUserBadge.hidden = false;
+  } else {
+    elements.currentUserBadge.textContent = "";
+    elements.currentUserBadge.hidden = true;
+  }
+}
+
+async function enterApplication(user = null) {
+  applyUserState(user);
+  state.currentPath = "";
+  state.uploadTarget = "";
+  state.selectedPaths.clear();
   elements.loginScreen.hidden = true;
   elements.appShell.hidden = false;
   void detectTransferRoute();
   const requestedView = location.hash.replace(/^#/, "");
-  const initialView = ["files", "uploads", "recent"].includes(requestedView)
+  const initialView = allowedViews().includes(requestedView)
     ? requestedView
     : "uploads";
   setUploadTarget(state.uploadTarget);
@@ -398,13 +470,28 @@ function renderTransferStatus(route) {
 }
 
 function showLogin(message = "") {
+  applyUserState(null);
+  state.currentPath = "";
+  state.uploadTarget = "";
+  state.entries = [];
+  state.users = [];
+  state.selectedPaths.clear();
   elements.appShell.hidden = true;
   elements.loginScreen.hidden = false;
   elements.loginError.textContent = message;
-  queueMicrotask(() => elements.passwordInput.focus());
+  queueMicrotask(() => {
+    if (elements.usernameInput.value.trim()) {
+      elements.passwordInput.focus();
+    } else {
+      elements.usernameInput.focus();
+    }
+  });
 }
 
 function switchView(view, updateHash = true) {
+  if (!allowedViews().includes(view)) {
+    view = "uploads";
+  }
   if (view !== "files" && state.selectedPaths.size > 0) {
     clearSelection();
   }
@@ -420,6 +507,7 @@ function switchView(view, updateHash = true) {
     history.replaceState(null, "", `#${view}`);
   }
   if (view === "recent") refreshRecent();
+  if (view === "users") refreshUsers();
 }
 
 async function loadDirectory(path) {
@@ -991,6 +1079,191 @@ async function refreshRecent() {
   }
 }
 
+async function refreshUsers() {
+  if (!isAdmin()) return;
+  elements.usersLoading.hidden = false;
+  elements.usersEmpty.hidden = true;
+  try {
+    const response = await listUsers();
+    state.users = response.users || [];
+    renderUsers();
+  } catch (error) {
+    showToast("无法读取用户列表", error?.message || "请求失败");
+  } finally {
+    elements.usersLoading.hidden = true;
+  }
+}
+
+function renderUsers() {
+  const users = state.users || [];
+  elements.usersEmpty.hidden = users.length > 0;
+  elements.usersList.innerHTML = users.map((user) => {
+    const roleLabel = user.role === "admin" ? "管理员" : "普通用户";
+    const rootDisplay = user.rootPath ? `/${user.rootPath}` : "/";
+    const isSelf = state.user?.username === user.username;
+    const statusTags = [];
+    if (user.builtIn) statusTags.push('<span class="role-badge subtle">系统内置</span>');
+    if (isSelf) statusTags.push('<span class="role-badge accent">当前</span>');
+    if (user.disabled) statusTags.push('<span class="role-badge danger">已禁用</span>');
+
+    const actions = user.builtIn
+      ? '<span class="user-builtin-note">环境变量配置</span>'
+      : `
+        <button class="action-pill" type="button" data-user-action="edit" data-username="${escapeHTML(user.username)}">编辑</button>
+        ${isSelf ? "" : `<button class="action-pill danger" type="button" data-user-action="delete" data-username="${escapeHTML(user.username)}">删除</button>`}
+      `;
+
+    return `
+      <div class="user-row${user.disabled ? " is-disabled" : ""}">
+        <div class="user-primary">
+          <strong class="user-name">${escapeHTML(user.username)}</strong>
+          <div class="user-tags">${statusTags.join("")}</div>
+        </div>
+        <div class="user-role">
+          <span class="role-badge${user.role === "admin" ? " accent" : ""}">${roleLabel}</span>
+        </div>
+        <div class="user-root" title="${escapeHTML(user.serverRootPath || rootDisplay)}">
+          <code>${escapeHTML(rootDisplay)}</code>
+          <span class="user-server-root">${escapeHTML(user.serverRootPath || "")}</span>
+        </div>
+        <div class="user-actions">${actions}</div>
+      </div>`;
+  }).join("");
+}
+
+function handleUserAction(event) {
+  const button = event.target.closest("[data-user-action]");
+  if (!button) return;
+  const username = button.dataset.username;
+  const user = state.users.find((item) => item.username === username);
+  if (!user) return;
+  if (button.dataset.userAction === "edit") {
+    openEditUserDialog(user);
+  } else if (button.dataset.userAction === "delete") {
+    openDeleteUserDialog(user);
+  }
+}
+
+function openCreateUserDialog() {
+  state.editingUser = null;
+  elements.userDialogTitle.textContent = "新建用户";
+  elements.userUsernameInput.value = "";
+  elements.userUsernameInput.disabled = false;
+  elements.userPasswordLabel.textContent = "密码";
+  elements.userPasswordInput.value = "";
+  elements.userPasswordInput.required = true;
+  elements.userPasswordInput.placeholder = "至少 4 位";
+  elements.userRoleSelect.value = "user";
+  elements.userRoleSelect.disabled = false;
+  elements.userRootInput.value = "";
+  elements.userDisabledCheckbox.checked = false;
+  elements.userDisabledCheckbox.disabled = false;
+  elements.userFormError.textContent = "";
+  syncUserRoleFields();
+  elements.userDialog.showModal();
+  queueMicrotask(() => elements.userUsernameInput.focus());
+}
+
+function openEditUserDialog(user) {
+  state.editingUser = user;
+  const isSelf = state.user?.username === user.username;
+  elements.userDialogTitle.textContent = `编辑用户 · ${user.username}`;
+  elements.userUsernameInput.value = user.username;
+  elements.userUsernameInput.disabled = true;
+  elements.userPasswordLabel.textContent = "重置密码（可选）";
+  elements.userPasswordInput.value = "";
+  elements.userPasswordInput.required = false;
+  elements.userPasswordInput.placeholder = "留空则保持原密码";
+  elements.userRoleSelect.value = user.role || "user";
+  elements.userRoleSelect.disabled = isSelf;
+  elements.userRootInput.value = user.rootPath || "";
+  elements.userDisabledCheckbox.checked = Boolean(user.disabled);
+  elements.userDisabledCheckbox.disabled = isSelf;
+  elements.userFormError.textContent = "";
+  syncUserRoleFields();
+  elements.userDialog.showModal();
+  queueMicrotask(() => elements.userRootInput.focus());
+}
+
+function syncUserRoleFields() {
+  const adminRole = elements.userRoleSelect.value === "admin";
+  elements.userRootField.hidden = adminRole;
+  if (adminRole) {
+    elements.userRootInput.value = "";
+  }
+}
+
+async function openUserRootPicker() {
+  state.pickerPurpose = "userRoot";
+  state.pickerPath = normalizePath(elements.userRootInput.value);
+  elements.pickerTitle.textContent = "选择用户根目录";
+  elements.pickerConfirmButton.textContent = "选择当前目录";
+  elements.pickerDialog.showModal();
+  await renderPicker();
+}
+
+async function handleSaveUser(event) {
+  event.preventDefault();
+  elements.userFormError.textContent = "";
+  const isEdit = Boolean(state.editingUser);
+  const username = elements.userUsernameInput.value.trim();
+  const password = elements.userPasswordInput.value;
+  const role = elements.userRoleSelect.value;
+  const rootPath = role === "admin" ? "" : elements.userRootInput.value.trim();
+  const disabled = elements.userDisabledCheckbox.checked;
+
+  elements.userSubmitButton.disabled = true;
+  try {
+    if (isEdit) {
+      await updateUser(state.editingUser.username, {
+        password,
+        role,
+        rootPath,
+        disabled,
+      });
+      showToast("用户已更新", state.editingUser.username);
+    } else {
+      await createUser({
+        username,
+        password,
+        role,
+        rootPath,
+        disabled,
+      });
+      showToast("用户已创建", username);
+    }
+    elements.userDialog.close();
+    await refreshUsers();
+  } catch (error) {
+    elements.userFormError.textContent = error?.message || "保存失败";
+  } finally {
+    elements.userSubmitButton.disabled = false;
+  }
+}
+
+function openDeleteUserDialog(user) {
+  state.deletingUsername = user.username;
+  elements.deleteUserSummary.textContent = `确认删除用户“${user.username}”吗？`;
+  elements.deleteUserDialog.showModal();
+}
+
+async function confirmDeleteUser() {
+  const username = state.deletingUsername;
+  if (!username) return;
+  elements.confirmDeleteUserButton.disabled = true;
+  try {
+    await deleteUser(username);
+    elements.deleteUserDialog.close();
+    state.deletingUsername = "";
+    showToast("用户已删除", username);
+    await refreshUsers();
+  } catch (error) {
+    showToast("删除失败", error?.message || "请求失败");
+  } finally {
+    elements.confirmDeleteUserButton.disabled = false;
+  }
+}
+
 async function openFolderPicker() {
   state.pickerPurpose = "upload";
   state.pickerPath = state.uploadTarget;
@@ -1052,6 +1325,11 @@ function pickerGoUp() {
 async function confirmPickerPath() {
   if (state.pickerPurpose === "upload") {
     setUploadTarget(state.pickerPath);
+    elements.pickerDialog.close();
+    return;
+  }
+  if (state.pickerPurpose === "userRoot") {
+    elements.userRootInput.value = state.pickerPath;
     elements.pickerDialog.close();
     return;
   }
@@ -1630,7 +1908,7 @@ function applyTheme(theme) {
   elements.root.dataset.theme = theme;
   localStorage.setItem("clawfiles-theme", theme);
   const themeColor = document.querySelector('meta[name="theme-color"]');
-  themeColor.content = theme === "dark" ? "#111415" : "#f5f7f8";
+  themeColor.content = theme === "dark" ? "#000000" : "#f5f5f7";
 }
 
 function uploadStatusText(item) {

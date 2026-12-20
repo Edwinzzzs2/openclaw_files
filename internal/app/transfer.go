@@ -34,6 +34,8 @@ type transferState struct {
 type transferClaims struct {
 	Kind     string `json:"kind"`
 	Resource string `json:"resource"`
+	Username string `json:"username,omitempty"`
+	RootPath string `json:"rootPath,omitempty"`
 	Expires  int64  `json:"expires"`
 }
 
@@ -88,13 +90,15 @@ func (t *transferManager) snapshot() (transferState, string) {
 	return t.state, fmt.Sprintf("https://%s:%d", t.domain, t.state.Port)
 }
 
-func (t *transferManager) signToken(kind, resource string, lifetime time.Duration) string {
+func (t *transferManager) signToken(kind, resource, username, rootPath string, lifetime time.Duration) string {
 	if !t.enabled() {
 		return ""
 	}
 	claims := transferClaims{
 		Kind:     kind,
 		Resource: resource,
+		Username: username,
+		RootPath: rootPath,
 		Expires:  time.Now().Add(lifetime).Unix(),
 	}
 	payload, _ := json.Marshal(claims)
@@ -105,34 +109,37 @@ func (t *transferManager) signToken(kind, resource string, lifetime time.Duratio
 	return payloadPart + "." + signature
 }
 
-func (t *transferManager) verifyToken(token, kind, resource string) bool {
+func (t *transferManager) verifyToken(token, kind, resource string) (transferClaims, bool) {
 	if !t.enabled() {
-		return false
+		return transferClaims{}, false
 	}
 	parts := strings.Split(token, ".")
 	if len(parts) != 2 {
-		return false
+		return transferClaims{}, false
 	}
 	signature, err := base64.RawURLEncoding.DecodeString(parts[1])
 	if err != nil {
-		return false
+		return transferClaims{}, false
 	}
 	mac := hmac.New(sha256.New, t.signingKey)
 	_, _ = mac.Write([]byte(parts[0]))
 	if !hmac.Equal(signature, mac.Sum(nil)) {
-		return false
+		return transferClaims{}, false
 	}
 	payload, err := base64.RawURLEncoding.DecodeString(parts[0])
 	if err != nil {
-		return false
+		return transferClaims{}, false
 	}
 	var claims transferClaims
 	if err := json.Unmarshal(payload, &claims); err != nil {
-		return false
+		return transferClaims{}, false
 	}
-	return claims.Kind == kind &&
+	if claims.Kind == kind &&
 		claims.Resource == resource &&
-		claims.Expires > time.Now().Unix()
+		claims.Expires > time.Now().Unix() {
+		return claims, true
+	}
+	return transferClaims{}, false
 }
 
 func (s *Server) handleSTUNWebhook(w http.ResponseWriter, r *http.Request) {
@@ -256,6 +263,11 @@ func (s *Server) handleGetTransfer(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (s *Server) handleTransferContentPlan(w http.ResponseWriter, r *http.Request) {
+	principal, paths, err := s.requestPaths(r)
+	if err != nil {
+		s.writePathError(w, err)
+		return
+	}
 	var request struct {
 		Path     string `json:"path"`
 		Download bool   `json:"download"`
@@ -264,7 +276,7 @@ func (s *Server) handleTransferContentPlan(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusBadRequest, errors.New("下载请求格式错误"))
 		return
 	}
-	relative, absolute, err := s.paths.resolveExisting(request.Path)
+	relative, absolute, err := paths.resolveExisting(request.Path)
 	if err != nil {
 		s.writePathError(w, err)
 		return
@@ -288,7 +300,7 @@ func (s *Server) handleTransferContentPlan(w http.ResponseWriter, r *http.Reques
 	lanURL := ""
 	directURL := ""
 	if s.config.LANTransferOrigin != "" || endpoint != "" {
-		query.Set("transfer_token", s.transfer.signToken("content", relative, contentTokenLifetime))
+		query.Set("transfer_token", s.transfer.signToken("content", relative, principal.Username, principal.RootPath, contentTokenLifetime))
 		transferPath := "/api/content?" + query.Encode()
 		if s.config.LANTransferOrigin != "" {
 			lanURL = s.config.LANTransferOrigin + transferPath
@@ -304,36 +316,66 @@ func (s *Server) handleTransferContentPlan(w http.ResponseWriter, r *http.Reques
 	})
 }
 
-func (s *Server) attachUploadTransferToken(status *uploadStatus) {
+func (s *Server) attachUploadTransferToken(status *uploadStatus, owner, rootPath string) {
 	if status == nil || !s.transfer.enabled() {
 		return
 	}
-	status.TransferToken = s.transfer.signToken("upload", status.ID, uploadTokenLifetime)
+	status.TransferToken = s.transfer.signToken("upload", status.ID, owner, rootPath, uploadTokenLifetime)
 }
 
-func (s *Server) authorizeTransferRequest(r *http.Request) bool {
+func (s *Server) authorizeTransferRequest(r *http.Request) (authPrincipal, bool) {
 	if !s.transfer.enabled() {
-		return false
+		return authPrincipal{}, false
 	}
 	if strings.HasPrefix(r.URL.Path, "/api/uploads/") &&
 		(r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodPatch) {
 		id := strings.TrimPrefix(r.URL.Path, "/api/uploads/")
-		return validUploadID(id) &&
-			s.transfer.verifyToken(r.Header.Get("X-ClawFiles-Transfer-Token"), "upload", id)
+		if !validUploadID(id) {
+			return authPrincipal{}, false
+		}
+		claims, ok := s.transfer.verifyToken(r.Header.Get("X-ClawFiles-Transfer-Token"), "upload", id)
+		if !ok {
+			return authPrincipal{}, false
+		}
+		return authPrincipal{
+			Username:  claims.Username,
+			RootPath:  claims.RootPath,
+			FromToken: true,
+		}, true
 	}
 	if r.URL.Path == "/api/content" &&
 		(r.Method == http.MethodGet || r.Method == http.MethodHead) {
 		relative, _, err := s.paths.resolve(r.URL.Query().Get("path"))
-		return err == nil &&
-			s.transfer.verifyToken(r.URL.Query().Get("transfer_token"), "content", relative)
+		if err != nil {
+			return authPrincipal{}, false
+		}
+		claims, ok := s.transfer.verifyToken(r.URL.Query().Get("transfer_token"), "content", relative)
+		if !ok {
+			return authPrincipal{}, false
+		}
+		return authPrincipal{
+			Username:  claims.Username,
+			RootPath:  claims.RootPath,
+			FromToken: true,
+		}, true
 	}
 	if strings.HasPrefix(r.URL.Path, "/api/selection/archive/") &&
 		(r.Method == http.MethodGet || r.Method == http.MethodHead) {
 		id := strings.TrimPrefix(r.URL.Path, "/api/selection/archive/")
-		return validUploadID(id) &&
-			s.transfer.verifyToken(r.URL.Query().Get("transfer_token"), "archive", id)
+		if !validUploadID(id) {
+			return authPrincipal{}, false
+		}
+		claims, ok := s.transfer.verifyToken(r.URL.Query().Get("transfer_token"), "archive", id)
+		if !ok {
+			return authPrincipal{}, false
+		}
+		return authPrincipal{
+			Username:  claims.Username,
+			RootPath:  claims.RootPath,
+			FromToken: true,
+		}, true
 	}
-	return false
+	return authPrincipal{}, false
 }
 
 func (s *Server) transferCORS(next http.Handler) http.Handler {

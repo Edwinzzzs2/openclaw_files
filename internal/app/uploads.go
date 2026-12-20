@@ -36,6 +36,8 @@ func (r *uploadBodyDeadlineReader) Read(buffer []byte) (int, error) {
 
 type uploadMetadata struct {
 	ID           string    `json:"id"`
+	Owner        string    `json:"owner,omitempty"`
+	RootPath     string    `json:"rootPath,omitempty"`
 	Name         string    `json:"name"`
 	Directory    string    `json:"directory"`
 	Size         int64     `json:"size"`
@@ -88,6 +90,11 @@ func newUploadManager(
 }
 
 func (s *Server) handleCreateUpload(w http.ResponseWriter, r *http.Request) {
+	principal, paths, err := s.requestPaths(r)
+	if err != nil {
+		s.writePathError(w, err)
+		return
+	}
 	var request struct {
 		Directory    string `json:"directory"`
 		Name         string `json:"name"`
@@ -111,7 +118,7 @@ func (s *Server) handleCreateUpload(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusRequestEntityTooLarge, fmt.Errorf("文件超过上传上限"))
 		return
 	}
-	relativeDirectory, absoluteDirectory, err := s.paths.resolveExisting(request.Directory)
+	relativeDirectory, absoluteDirectory, err := paths.resolveExisting(request.Directory)
 	if err != nil {
 		s.writePathError(w, err)
 		return
@@ -130,6 +137,8 @@ func (s *Server) handleCreateUpload(w http.ResponseWriter, r *http.Request) {
 	now := time.Now().UTC()
 	metadata := uploadMetadata{
 		ID:           id,
+		Owner:        principal.Username,
+		RootPath:     principal.RootPath,
 		Name:         name,
 		Directory:    relativeDirectory,
 		Size:         request.Size,
@@ -167,8 +176,19 @@ func (s *Server) handleCreateUpload(w http.ResponseWriter, r *http.Request) {
 		status.Completed = true
 		status.File = &file
 	}
-	s.attachUploadTransferToken(&status)
+	s.attachUploadTransferToken(&status, metadata.Owner, metadata.RootPath)
 	writeJSON(w, http.StatusCreated, status)
+}
+
+func (s *Server) canAccessUpload(r *http.Request, metadata uploadMetadata) bool {
+	principal, ok := principalFromRequest(r)
+	if !ok {
+		return false
+	}
+	if principal.FromToken || principal.isAdmin() {
+		return true
+	}
+	return metadata.Owner != "" && metadata.Owner == principal.Username
 }
 
 func (s *Server) handleGetUpload(w http.ResponseWriter, r *http.Request) {
@@ -189,6 +209,10 @@ func (s *Server) handleGetUpload(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, errors.New("无法读取上传任务"))
 		return
 	}
+	if !s.canAccessUpload(r, metadata) {
+		writeError(w, http.StatusNotFound, errors.New("上传任务不存在"))
+		return
+	}
 	w.Header().Set("Upload-Offset", strconv.FormatInt(metadata.Offset, 10))
 	w.Header().Set("Upload-Length", strconv.FormatInt(metadata.Size, 10))
 	if r.Method == http.MethodHead {
@@ -196,7 +220,7 @@ func (s *Server) handleGetUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	status := uploadStatusFromMetadata(metadata, s.uploads.chunkSize)
-	s.attachUploadTransferToken(&status)
+	s.attachUploadTransferToken(&status, metadata.Owner, metadata.RootPath)
 	writeJSON(w, http.StatusOK, status)
 }
 
@@ -243,6 +267,10 @@ func (s *Server) handlePatchUpload(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeError(w, http.StatusInternalServerError, errors.New("无法读取上传任务"))
+		return
+	}
+	if !s.canAccessUpload(r, metadata) {
+		writeError(w, http.StatusNotFound, errors.New("上传任务不存在"))
 		return
 	}
 	if metadata.Offset != offset {
@@ -325,7 +353,7 @@ func (s *Server) handlePatchUpload(w http.ResponseWriter, r *http.Request) {
 		status.Completed = true
 		status.File = &completedFile
 	}
-	s.attachUploadTransferToken(&status)
+	s.attachUploadTransferToken(&status, metadata.Owner, metadata.RootPath)
 	writeJSON(w, http.StatusOK, status)
 }
 
@@ -337,6 +365,13 @@ func (s *Server) handleDeleteUpload(w http.ResponseWriter, r *http.Request) {
 	}
 	unlock := s.uploads.lock(id)
 	defer unlock()
+
+	if metadata, err := s.uploads.load(id); err == nil {
+		if !s.canAccessUpload(r, metadata) {
+			writeError(w, http.StatusNotFound, errors.New("上传任务不存在"))
+			return
+		}
+	}
 
 	metadataErr := os.Remove(s.uploads.metadataPath(id))
 	partErr := os.Remove(s.uploads.partPath(id))
@@ -356,7 +391,18 @@ func (s *Server) handleDeleteUpload(w http.ResponseWriter, r *http.Request) {
 }
 
 func (u *uploadManager) complete(metadata uploadMetadata) (recentEntry, error) {
-	relativeDirectory, absoluteDirectory, err := u.paths.resolveExisting(metadata.Directory)
+	scopedPaths := u.paths
+	if metadata.RootPath != "" {
+		if _, err := u.paths.ensureSubdirectory(metadata.RootPath); err != nil {
+			return recentEntry{}, err
+		}
+		var err error
+		scopedPaths, err = u.paths.scoped(metadata.RootPath)
+		if err != nil {
+			return recentEntry{}, err
+		}
+	}
+	relativeDirectory, absoluteDirectory, err := scopedPaths.resolveExisting(metadata.Directory)
 	if err != nil {
 		return recentEntry{}, err
 	}
@@ -366,7 +412,7 @@ func (u *uploadManager) complete(metadata uploadMetadata) (recentEntry, error) {
 	}
 
 	source := u.partPath(metadata.ID)
-	finalName, finalPath, err := u.linkWithAvailableName(source, absoluteDirectory, metadata.Name)
+	finalName, finalPath, err := u.linkWithAvailableName(scopedPaths, source, absoluteDirectory, metadata.Name)
 	if err != nil {
 		return recentEntry{}, err
 	}
@@ -381,11 +427,12 @@ func (u *uploadManager) complete(metadata uploadMetadata) (recentEntry, error) {
 	if err != nil {
 		return recentEntry{}, err
 	}
-	relative := filepath.ToSlash(filepath.Join(relativeDirectory, finalName))
+	userRelative := filepath.ToSlash(filepath.Join(relativeDirectory, finalName))
+	globalRelative := joinRelativePath(metadata.RootPath, userRelative)
 	entry := recentEntry{
 		Name:       finalName,
-		Path:       relative,
-		ServerPath: u.paths.serverPath(relative),
+		Path:       userRelative,
+		ServerPath: scopedPaths.serverPath(userRelative),
 		Size:       info.Size(),
 		ModifiedAt: info.ModTime(),
 		UploadedAt: time.Now().UTC(),
@@ -397,13 +444,16 @@ func (u *uploadManager) complete(metadata uploadMetadata) (recentEntry, error) {
 		entry.Size,
 		u.maxPreviewSize,
 	)
-	if err := u.recent.add(entry); err != nil {
-		log.Printf("save recent upload %s: %v", relative, err)
+	storedEntry := entry
+	storedEntry.Path = globalRelative
+	storedEntry.ServerPath = u.paths.serverPath(globalRelative)
+	if err := u.recent.add(storedEntry); err != nil {
+		log.Printf("save recent upload %s: %v", globalRelative, err)
 	}
 	return entry, nil
 }
 
-func (u *uploadManager) linkWithAvailableName(source, directory, originalName string) (string, string, error) {
+func (u *uploadManager) linkWithAvailableName(paths pathResolver, source, directory, originalName string) (string, string, error) {
 	extension := filepath.Ext(originalName)
 	base := strings.TrimSuffix(originalName, extension)
 	for index := 0; index < 10000; index++ {
@@ -412,7 +462,7 @@ func (u *uploadManager) linkWithAvailableName(source, directory, originalName st
 			name = fmt.Sprintf("%s (%d)%s", base, index, extension)
 		}
 		target := filepath.Join(directory, name)
-		if !u.paths.withinRoot(target) {
+		if !paths.withinRoot(target) {
 			return "", "", errInvalidPath
 		}
 		err := os.Link(source, target)
