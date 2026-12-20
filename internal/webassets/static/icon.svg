@@ -1,6 +1,18 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="ClawFiles">
-  <rect width="512" height="512" rx="112" fill="#168f87"/>
-  <path d="M338 174a128 128 0 1 0 0 164" fill="none" stroke="#fff" stroke-width="58" stroke-linecap="round"/>
-  <rect x="288" y="142" width="54" height="116" rx="27" fill="#fff"/>
-  <rect x="348" y="176" width="54" height="116" rx="27" fill="#fff"/>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#38a4ff"/>
+      <stop offset="55%" stop-color="#0071e3"/>
+      <stop offset="100%" stop-color="#004fc4"/>
+    </linearGradient>
+    <linearGradient id="folderFront" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#edf2f7"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
+  <path d="M96 154c0-20 16-36 36-36h74c14 0 27 8 34 20l10 16h130c20 0 36 16 36 36v24H96v-60Z" fill="#e6eff9"/>
+  <rect x="112" y="160" width="288" height="44" rx="14" fill="#cfe2f7" opacity="0.85"/>
+  <rect x="88" y="184" width="336" height="214" rx="34" fill="url(#folderFront)"/>
+  <path d="M256 232v116M256 232l-48 48M256 232l48 48" fill="none" stroke="#0071e3" stroke-width="28" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>

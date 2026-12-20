@@ -1,4 +1,4 @@
-const CACHE_NAME = "clawfiles-shell-v23";
+const CACHE_NAME = "clawfiles-shell-v24";
 const LAN_CONNECT_TIMEOUT = 2500;
 const STUN_CONNECT_TIMEOUT = 7000;
 const APP_SHELL = [
@@ -10,6 +10,9 @@ const APP_SHELL = [
   "/uploads.js",
   "/manifest.webmanifest",
   "/icon.svg",
+  "/apple-touch-icon.png",
+  "/icon-192.png",
+  "/icon-512.png",
 ];
 
 self.addEventListener("install", (event) => {
