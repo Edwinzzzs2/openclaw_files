@@ -11,7 +11,7 @@ import (
 )
 
 const (
-	defaultChunkSize      = int64(2 * 1024 * 1024)
+	defaultChunkSize      = int64(8 * 1024 * 1024)
 	defaultMaxUploadSize  = int64(100 * 1024 * 1024 * 1024)
 	defaultMaxPreviewSize = int64(20 * 1024 * 1024)
 	defaultAdminPassword  = "admin"

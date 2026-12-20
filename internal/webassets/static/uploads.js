@@ -10,11 +10,17 @@ import {
 
 const IOS_DEVICE = isIOSDevice();
 const MAX_CONCURRENT_UPLOADS = IOS_DEVICE ? 1 : 2;
-const DEFAULT_SAFE_CHUNK_SIZE = 2 * 1024 * 1024;
-const IOS_SAFE_CHUNK_SIZE = 128 * 1024;
-const CLIENT_SAFE_CHUNK_SIZE = IOS_DEVICE
-  ? IOS_SAFE_CHUNK_SIZE
-  : DEFAULT_SAFE_CHUNK_SIZE;
+const DESKTOP_INITIAL_CHUNK_SIZE = 4 * 1024 * 1024;
+const DESKTOP_MAX_CHUNK_SIZE = 8 * 1024 * 1024;
+const IOS_INITIAL_CHUNK_SIZE = 512 * 1024;
+const IOS_MAX_CHUNK_SIZE = 4 * 1024 * 1024;
+const MIN_ADAPTIVE_CHUNK_SIZE = 256 * 1024;
+const CLIENT_INITIAL_CHUNK_SIZE = IOS_DEVICE
+  ? IOS_INITIAL_CHUNK_SIZE
+  : DESKTOP_INITIAL_CHUNK_SIZE;
+const CLIENT_MAX_CHUNK_SIZE = IOS_DEVICE
+  ? IOS_MAX_CHUNK_SIZE
+  : DESKTOP_MAX_CHUNK_SIZE;
 const LAN_PROBE_TIMEOUT = 4000;
 const LAN_PROBE_SUCCESS_CACHE = 30_000;
 const LAN_PROBE_FAILURE_CACHE = 10_000;
@@ -45,7 +51,8 @@ export class UploadQueue extends EventTarget {
         remoteID: "",
         offset: 0,
         inflightBytes: 0,
-        chunkSize: CLIENT_SAFE_CHUNK_SIZE,
+        chunkSize: CLIENT_INITIAL_CHUNK_SIZE,
+        maxChunkSize: CLIENT_MAX_CHUNK_SIZE,
         transferToken: "",
         transferEndpoint: "",
         lanEndpoint: "",
@@ -177,7 +184,11 @@ export class UploadQueue extends EventTarget {
     let status = await this.restoreOrCreate(item);
     item.remoteID = status.id;
     item.offset = status.offset;
-    item.chunkSize = Math.min(status.chunkSize, CLIENT_SAFE_CHUNK_SIZE);
+    item.maxChunkSize = Math.max(
+      MIN_ADAPTIVE_CHUNK_SIZE,
+      Math.min(status.chunkSize || CLIENT_MAX_CHUNK_SIZE, CLIENT_MAX_CHUNK_SIZE),
+    );
+    item.chunkSize = Math.min(CLIENT_INITIAL_CHUNK_SIZE, item.maxChunkSize);
     item.transferToken = status.transferToken || "";
     await this.selectInitialTransferRoute(item);
     this.notify();
@@ -195,12 +206,22 @@ export class UploadQueue extends EventTarget {
         : sourceChunk;
       const chunkLength = end - item.offset;
       const startedAt = performance.now();
-      status = await this.sendWithRetry(item, chunk, chunkLength);
+      status = await this.sendWithRetry(item, chunk, chunkLength, startedAt);
       const durationSeconds = Math.max((performance.now() - startedAt) / 1000, 0.01);
       const measuredSpeed = chunkLength / durationSeconds;
       item.speed = item.speed > 0
-        ? (item.speed * 0.78) + (measuredSpeed * 0.22)
+        ? (item.speed * 0.72) + (measuredSpeed * 0.28)
         : measuredSpeed;
+      if (chunkLength === item.chunkSize) {
+        if (durationSeconds < 0.65 && item.chunkSize < item.maxChunkSize) {
+          item.chunkSize = Math.min(item.chunkSize * 2, item.maxChunkSize);
+        } else if (durationSeconds > 4.0 && item.chunkSize > MIN_ADAPTIVE_CHUNK_SIZE) {
+          item.chunkSize = Math.max(
+            Math.floor(item.chunkSize / 2),
+            MIN_ADAPTIVE_CHUNK_SIZE,
+          );
+        }
+      }
       item.offset = status.offset;
       item.inflightBytes = 0;
       item.status = "uploading";
@@ -398,13 +419,14 @@ export class UploadQueue extends EventTarget {
       [401, 403, 404, 413, 421, 502, 503, 504].includes(error.status);
   }
 
-  async sendWithRetry(item, chunk, chunkLength) {
+  async sendWithRetry(item, chunk, chunkLength, chunkStartedAt = performance.now()) {
     let lastError;
     for (let attempt = 0; attempt <= RETRY_DELAYS.length; attempt++) {
       if (item.status === "paused" || item.status === "cancelled") {
         throw new DOMException("Upload stopped", "AbortError");
       }
       item.abortController = new AbortController();
+      const attemptStartedAt = attempt === 0 ? chunkStartedAt : performance.now();
       try {
         return await uploadChunk(
           item.remoteID,
@@ -413,6 +435,14 @@ export class UploadQueue extends EventTarget {
           item.abortController.signal,
           (loaded) => {
             item.inflightBytes = Math.min(loaded, chunkLength);
+            const elapsedSeconds = (performance.now() - attemptStartedAt) / 1000;
+            if (elapsedSeconds >= 0.25 && item.inflightBytes > 0) {
+              const liveSpeed = item.inflightBytes / elapsedSeconds;
+              item.speed = item.speed > 0
+                ? (item.speed * 0.8) + (liveSpeed * 0.2)
+                : liveSpeed;
+            }
+            this.notifyProgress();
           },
           {
             baseURL: item.transferEndpoint,
@@ -424,6 +454,12 @@ export class UploadQueue extends EventTarget {
         item.speed = 0;
         if (error?.name === "AbortError") throw error;
         lastError = error;
+        if (item.chunkSize > MIN_ADAPTIVE_CHUNK_SIZE) {
+          item.chunkSize = Math.max(
+            Math.floor(item.chunkSize / 2),
+            MIN_ADAPTIVE_CHUNK_SIZE,
+          );
+        }
         if (error instanceof APIError && error.status === 409) {
           const status = await getUpload(item.remoteID);
           item.offset = status.offset;

@@ -318,7 +318,10 @@ func (s *Server) handlePatchUpload(w http.ResponseWriter, r *http.Request) {
 	if deadlineSet {
 		_ = responseController.SetReadDeadline(time.Time{})
 	}
-	syncErr := file.Sync()
+	var syncErr error
+	if copyErr == nil && written == declaredChunkLength && metadata.Offset+written == metadata.Size {
+		syncErr = file.Sync()
+	}
 	closeErr := file.Close()
 	if copyErr != nil || written != declaredChunkLength || syncErr != nil || closeErr != nil {
 		log.Printf(
