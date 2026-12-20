@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -34,29 +35,38 @@ func (r *uploadBodyDeadlineReader) Read(buffer []byte) (int, error) {
 	return r.body.Read(buffer)
 }
 
+type uploadRange struct {
+	Start int64 `json:"start"`
+	End   int64 `json:"end"`
+}
+
 type uploadMetadata struct {
-	ID           string    `json:"id"`
-	Owner        string    `json:"owner,omitempty"`
-	RootPath     string    `json:"rootPath,omitempty"`
-	Name         string    `json:"name"`
-	Directory    string    `json:"directory"`
-	Size         int64     `json:"size"`
-	Offset       int64     `json:"offset"`
-	LastModified int64     `json:"lastModified,omitempty"`
-	CreatedAt    time.Time `json:"createdAt"`
-	UpdatedAt    time.Time `json:"updatedAt"`
+	ID            string        `json:"id"`
+	Owner         string        `json:"owner,omitempty"`
+	RootPath      string        `json:"rootPath,omitempty"`
+	Name          string        `json:"name"`
+	Directory     string        `json:"directory"`
+	Size          int64         `json:"size"`
+	Offset        int64         `json:"offset"`
+	UploadedBytes int64         `json:"uploadedBytes,omitempty"`
+	Ranges        []uploadRange `json:"ranges,omitempty"`
+	LastModified  int64         `json:"lastModified,omitempty"`
+	CreatedAt     time.Time     `json:"createdAt"`
+	UpdatedAt     time.Time     `json:"updatedAt"`
 }
 
 type uploadStatus struct {
-	ID            string       `json:"id"`
-	Name          string       `json:"name"`
-	Directory     string       `json:"directory"`
-	Size          int64        `json:"size"`
-	Offset        int64        `json:"offset"`
-	ChunkSize     int64        `json:"chunkSize"`
-	Completed     bool         `json:"completed"`
-	File          *recentEntry `json:"file,omitempty"`
-	TransferToken string       `json:"transferToken,omitempty"`
+	ID            string        `json:"id"`
+	Name          string        `json:"name"`
+	Directory     string        `json:"directory"`
+	Size          int64         `json:"size"`
+	Offset        int64         `json:"offset"`
+	UploadedBytes int64         `json:"uploadedBytes"`
+	Ranges        []uploadRange `json:"ranges,omitempty"`
+	ChunkSize     int64         `json:"chunkSize"`
+	Completed     bool          `json:"completed"`
+	File          *recentEntry  `json:"file,omitempty"`
+	TransferToken string        `json:"transferToken,omitempty"`
 }
 
 type uploadManager struct {
@@ -258,9 +268,8 @@ func (s *Server) handlePatchUpload(w http.ResponseWriter, r *http.Request) {
 	}
 
 	unlock := s.uploads.lock(id)
-	defer unlock()
-
 	metadata, err := s.uploads.load(id)
+	unlock()
 	if err != nil {
 		if os.IsNotExist(err) {
 			writeError(w, http.StatusNotFound, errors.New("上传任务不存在"))
@@ -273,30 +282,26 @@ func (s *Server) handlePatchUpload(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, errors.New("上传任务不存在"))
 		return
 	}
-	if metadata.Offset != offset {
-		w.Header().Set("Upload-Offset", strconv.FormatInt(metadata.Offset, 10))
-		writeError(w, http.StatusConflict, errors.New("上传偏移量已变化，请从服务器进度继续"))
-		return
-	}
-	remaining := metadata.Size - metadata.Offset
-	if remaining <= 0 {
+	if metadata.Offset >= metadata.Size {
 		writeError(w, http.StatusConflict, errors.New("上传任务已经完成"))
 		return
 	}
-	maxChunkLength := min(s.uploads.chunkSize, remaining)
-	if declaredChunkLength > maxChunkLength {
+	if offset >= metadata.Size || declaredChunkLength > metadata.Size-offset {
+		writeError(w, http.StatusBadRequest, errors.New("上传分块超出文件大小范围"))
+		return
+	}
+	if declaredChunkLength > s.uploads.chunkSize {
 		writeError(w, http.StatusRequestEntityTooLarge, errors.New("上传分块超过允许大小"))
 		return
 	}
 
 	file, err := os.OpenFile(s.uploads.partPath(id), os.O_WRONLY, 0o600)
 	if err != nil {
+		if os.IsNotExist(err) {
+			writeError(w, http.StatusNotFound, errors.New("上传任务不存在"))
+			return
+		}
 		writeError(w, http.StatusInternalServerError, errors.New("无法打开临时上传文件"))
-		return
-	}
-	if _, err := file.Seek(metadata.Offset, io.SeekStart); err != nil {
-		_ = file.Close()
-		writeError(w, http.StatusInternalServerError, errors.New("无法定位上传偏移量"))
 		return
 	}
 	responseController := http.NewResponseController(w)
@@ -314,33 +319,48 @@ func (s *Server) handlePatchUpload(w http.ResponseWriter, r *http.Request) {
 	// Stop as soon as the declared chunk is complete. Some mobile WebViews and
 	// reverse proxies delay the final request-body EOF even after all bytes have
 	// arrived, which otherwise leaves a completed chunk waiting indefinitely.
-	written, copyErr := io.CopyN(file, bodyReader, declaredChunkLength)
+	written, copyErr := writeChunkAt(file, bodyReader, offset, declaredChunkLength)
 	if deadlineSet {
 		_ = responseController.SetReadDeadline(time.Time{})
 	}
-	var syncErr error
-	if copyErr == nil && written == declaredChunkLength && metadata.Offset+written == metadata.Size {
-		syncErr = file.Sync()
-	}
 	closeErr := file.Close()
-	if copyErr != nil || written != declaredChunkLength || syncErr != nil || closeErr != nil {
+	if copyErr != nil || written != declaredChunkLength || closeErr != nil {
 		log.Printf(
 			"upload chunk failed id=%s offset=%d declared=%d written=%d error=%v",
 			id,
-			metadata.Offset,
+			offset,
 			declaredChunkLength,
 			written,
 			copyErr,
 		)
-		_ = os.Truncate(s.uploads.partPath(id), metadata.Offset)
 		writeError(w, http.StatusBadRequest, errors.New("上传分块不完整，请重试"))
 		return
 	}
 
-	metadata.Offset += written
+	unlock = s.uploads.lock(id)
+	defer unlock()
+
+	metadata, err = s.uploads.load(id)
+	if err != nil {
+		if os.IsNotExist(err) {
+			writeError(w, http.StatusNotFound, errors.New("上传任务不存在"))
+			return
+		}
+		writeError(w, http.StatusInternalServerError, errors.New("无法读取上传任务"))
+		return
+	}
+	if !s.canAccessUpload(r, metadata) {
+		writeError(w, http.StatusNotFound, errors.New("上传任务不存在"))
+		return
+	}
+
+	if len(metadata.Ranges) == 0 && metadata.Offset > 0 {
+		metadata.Ranges = []uploadRange{{Start: 0, End: metadata.Offset}}
+	}
+	metadata.Ranges = mergeUploadRange(metadata.Ranges, offset, offset+written)
+	metadata.Offset, metadata.UploadedBytes = uploadProgressFromRanges(metadata.Ranges)
 	metadata.UpdatedAt = time.Now().UTC()
 	if err := s.uploads.save(metadata); err != nil {
-		_ = os.Truncate(s.uploads.partPath(id), offset)
 		writeError(w, http.StatusInternalServerError, errors.New("无法保存上传进度"))
 		return
 	}
@@ -348,6 +368,10 @@ func (s *Server) handlePatchUpload(w http.ResponseWriter, r *http.Request) {
 	status := uploadStatusFromMetadata(metadata, s.uploads.chunkSize)
 	w.Header().Set("Upload-Offset", strconv.FormatInt(metadata.Offset, 10))
 	if metadata.Offset == metadata.Size {
+		if err := syncFile(s.uploads.partPath(id)); err != nil {
+			writeError(w, http.StatusInternalServerError, errors.New("上传完成但刷盘失败"))
+			return
+		}
 		completedFile, err := s.uploads.complete(metadata)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, errors.New("上传完成但文件落盘失败"))
@@ -539,14 +563,105 @@ func (u *uploadManager) cleanupExpired() {
 }
 
 func uploadStatusFromMetadata(metadata uploadMetadata, chunkSize int64) uploadStatus {
-	return uploadStatus{
-		ID:        metadata.ID,
-		Name:      metadata.Name,
-		Directory: metadata.Directory,
-		Size:      metadata.Size,
-		Offset:    metadata.Offset,
-		ChunkSize: chunkSize,
+	ranges := metadata.Ranges
+	if len(ranges) == 0 && metadata.Offset > 0 {
+		ranges = []uploadRange{{Start: 0, End: metadata.Offset}}
 	}
+	uploadedBytes := metadata.UploadedBytes
+	if uploadedBytes == 0 && metadata.Offset > 0 {
+		uploadedBytes = metadata.Offset
+	}
+	return uploadStatus{
+		ID:            metadata.ID,
+		Name:          metadata.Name,
+		Directory:     metadata.Directory,
+		Size:          metadata.Size,
+		Offset:        metadata.Offset,
+		UploadedBytes: uploadedBytes,
+		Ranges:        append([]uploadRange(nil), ranges...),
+		ChunkSize:     chunkSize,
+	}
+}
+
+func writeChunkAt(file *os.File, body io.Reader, offset, length int64) (int64, error) {
+	buffer := make([]byte, 256*1024)
+	var written int64
+	for written < length {
+		remaining := length - written
+		slice := buffer
+		if int64(len(slice)) > remaining {
+			slice = slice[:remaining]
+		}
+		n, readErr := body.Read(slice)
+		if n > 0 {
+			wn, writeErr := file.WriteAt(slice[:n], offset+written)
+			written += int64(wn)
+			if writeErr != nil {
+				return written, writeErr
+			}
+			if wn != n {
+				return written, io.ErrShortWrite
+			}
+		}
+		if readErr != nil {
+			if errors.Is(readErr, io.EOF) && written == length {
+				return written, nil
+			}
+			return written, readErr
+		}
+	}
+	return written, nil
+}
+
+func syncFile(path string) error {
+	file, err := os.OpenFile(path, os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	syncErr := file.Sync()
+	closeErr := file.Close()
+	if syncErr != nil {
+		return syncErr
+	}
+	return closeErr
+}
+
+func mergeUploadRange(ranges []uploadRange, start, end int64) []uploadRange {
+	if end <= start {
+		return ranges
+	}
+	combined := make([]uploadRange, 0, len(ranges)+1)
+	combined = append(combined, ranges...)
+	combined = append(combined, uploadRange{Start: start, End: end})
+	sort.Slice(combined, func(i, j int) bool {
+		if combined[i].Start != combined[j].Start {
+			return combined[i].Start < combined[j].Start
+		}
+		return combined[i].End < combined[j].End
+	})
+	merged := make([]uploadRange, 0, len(combined))
+	for _, r := range combined {
+		if len(merged) == 0 || r.Start > merged[len(merged)-1].End {
+			merged = append(merged, r)
+		} else if r.End > merged[len(merged)-1].End {
+			merged[len(merged)-1].End = r.End
+		}
+	}
+	return merged
+}
+
+func uploadProgressFromRanges(ranges []uploadRange) (int64, int64) {
+	var uploadedBytes int64
+	for _, r := range ranges {
+		if r.End > r.Start {
+			uploadedBytes += r.End - r.Start
+		}
+	}
+	var contiguousOffset int64
+	if len(ranges) > 0 && ranges[0].Start == 0 {
+		contiguousOffset = ranges[0].End
+	}
+	return contiguousOffset, uploadedBytes
 }
 
 func randomID() (string, error) {

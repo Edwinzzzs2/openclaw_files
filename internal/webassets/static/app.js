@@ -955,13 +955,16 @@ function uploadItemTemplate(item) {
 
 function updateUploadItem(element, item) {
   if (!element || !item) return;
-  const confirmedOffset = Math.min(item.file.size, item.offset);
-  const remainingBytes = Math.max(0, item.file.size - confirmedOffset);
+  const displayedBytes = Math.min(
+    item.file.size,
+    item.offset + (item.inflightBytes || 0),
+  );
+  const remainingBytes = Math.max(0, item.file.size - displayedBytes);
   const percent = item.status === "complete" || item.file.size === 0
     ? 100
     : Math.min(
         99.9,
-        Math.floor((confirmedOffset / item.file.size) * 1000) / 10,
+        Math.floor((displayedBytes / item.file.size) * 1000) / 10,
       );
   const percentLabel = Number.isInteger(percent) ? String(percent) : percent.toFixed(1);
   const statusText = uploadStatusText(item);
@@ -986,7 +989,7 @@ function updateUploadItem(element, item) {
   setUploadField(
     element,
     "uploaded",
-    `已上传 ${formatBytes(confirmedOffset)} / ${formatBytes(item.file.size)}`,
+    `已上传 ${formatBytes(displayedBytes)} / ${formatBytes(item.file.size)}`,
   );
   setUploadField(element, "remaining", `剩余 ${formatBytes(remainingBytes)}`);
   setUploadField(element, "status", statusText);
