@@ -36,6 +36,7 @@
       </label>
       <p class="form-error" id="login-error" role="alert"></p>
       <button class="button primary block" type="submit">登录</button>
+      <p class="login-version" data-app-version>v1.0.1</p>
     </form>
   </section>
 
@@ -43,6 +44,7 @@
     <header class="topbar">
       <div class="topbar-inner">
         <a class="brand" href="#uploads" aria-label="ClawFiles 首页">claw<span>files</span></a>
+        <span class="app-version-pill" data-app-version>v1.0.1</span>
         <div class="server-status" id="transfer-status" data-route="checking" aria-live="polite">
           <span class="status-mark" aria-hidden="true"></span>
           <span id="transfer-status-text">检测中</span>
@@ -115,8 +117,8 @@
             <details class="upload-help" id="ios-upload-notice" hidden>
               <summary aria-label="查看 iPhone 上传说明" title="上传说明">?</summary>
               <div class="upload-help-panel">
-                <strong>关于后台上传</strong>
-                <p>iPhone 切到后台会暂停，返回页面后自动续传。如果页面被系统关闭，重新选择同一文件即可继续。</p>
+                <strong>关于后台上传与防息屏</strong>
+                <p>上传期间会自动保持屏幕常亮。短暂切换其他应用可继续传输；若长时间停留在后台被 iOS 系统暂停，返回页面后会自动从服务器进度续传。</p>
               </div>
             </details>
             <button class="button choose-target-button" id="choose-target-button" type="button">
@@ -600,7 +602,7 @@
 
   <aside class="pwa-update-banner" id="pwa-update-banner" role="status" aria-live="polite" hidden>
     <div class="pwa-update-copy">
-      <strong>发现新版本</strong>
+      <strong id="pwa-update-title">发现新版本</strong>
       <span>点击立即更新，无需重启应用</span>
     </div>
     <div class="pwa-update-actions">

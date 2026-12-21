@@ -15,6 +15,9 @@ import (
 //go:embed static
 var staticFiles embed.FS
 
+// AppVersion is the user-visible release version displayed in the UI and /api/health.
+const AppVersion = "1.0.1"
+
 var (
 	versionOnce sync.Once
 	versionHash string

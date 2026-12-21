@@ -1,4 +1,5 @@
-const CACHE_NAME = "clawfiles-shell-v38";
+const CACHE_NAME = "clawfiles-shell-v39";
+const LEGACY_AUTO_ACTIVATE_MAX_VERSION = 37;
 const LAN_CONNECT_TIMEOUT = 2500;
 const STUN_CONNECT_TIMEOUT = 7000;
 const APP_SHELL = [
@@ -16,19 +17,26 @@ const APP_SHELL = [
 ];
 
 self.addEventListener("install", (event) => {
-  event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) =>
-      Promise.all(
-        APP_SHELL.map((url) =>
-          fetch(new Request(url, { cache: "reload" }))
-            .then((response) => {
-              if (response.ok) return cache.put(url, response);
-            })
-            .catch(() => null),
-        ),
+  event.waitUntil((async () => {
+    const existingKeys = await caches.keys();
+    const hasLegacyShell = existingKeys.some((key) => {
+      const match = /^clawfiles-shell-v(\d+)$/.exec(key);
+      return match && Number(match[1]) <= LEGACY_AUTO_ACTIVATE_MAX_VERSION;
+    });
+    const cache = await caches.open(CACHE_NAME);
+    await Promise.all(
+      APP_SHELL.map((url) =>
+        fetch(new Request(url, { cache: "reload" }))
+          .then((response) => {
+            if (response.ok) return cache.put(url, response);
+          })
+          .catch(() => null),
       ),
-    ),
-  );
+    );
+    if (hasLegacyShell) {
+      await self.skipWaiting();
+    }
+  })());
 });
 
 self.addEventListener("message", (event) => {

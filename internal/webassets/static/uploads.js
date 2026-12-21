@@ -99,24 +99,13 @@ export class UploadQueue extends EventTarget {
     this.pump();
   }
 
-  pauseForBackground() {
-    if (!this.requiresForeground) return 0;
-    let paused = 0;
-    for (const item of this.items) {
-      if (!["uploading", "retrying", "queued"].includes(item.status)) continue;
-      item.status = "paused";
-      item.pauseReason = "background";
-      item.speed = 0;
-      item.speedSamples = [];
-      this.abortItem(item);
-      paused++;
-    }
-    if (paused > 0) this.notify();
-    return paused;
+  hasActiveUploads() {
+    return this.items.some((item) =>
+      ["uploading", "retrying", "queued"].includes(item.status),
+    );
   }
 
   resumeAfterBackground() {
-    if (!this.requiresForeground) return 0;
     let resumed = 0;
     for (const item of this.items) {
       if (item.status !== "paused" || item.pauseReason !== "background") continue;
@@ -172,6 +161,16 @@ export class UploadQueue extends EventTarget {
       this.run(item)
         .catch((error) => {
           if (error?.name === "AbortError" || item.status === "paused" || item.status === "cancelled") {
+            return;
+          }
+          if (document.visibilityState === "hidden") {
+            item.status = "paused";
+            item.pauseReason = "background";
+            item.error = "";
+            item.speed = 0;
+            item.speedSamples = [];
+            this.abortItem(item);
+            this.notify();
             return;
           }
           item.status = "error";

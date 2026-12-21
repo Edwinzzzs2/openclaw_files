@@ -227,6 +227,7 @@ const elements = {
   downloadDirectButton: document.querySelector("#download-direct-button"),
   downloadSaveButton: document.querySelector("#download-save-button"),
   pwaUpdateBanner: document.querySelector("#pwa-update-banner"),
+  pwaUpdateTitle: document.querySelector("#pwa-update-title"),
   pwaUpdateApply: document.querySelector("#pwa-update-apply"),
   pwaUpdateDismiss: document.querySelector("#pwa-update-dismiss"),
   toast: document.querySelector("#toast"),
@@ -241,9 +242,11 @@ let lastTransferRouteCheck = 0;
 let swRegistration = null;
 let waitingServiceWorker = null;
 let initialAppVersion = "";
+let initialReleaseVersion = "";
 let lastVersionCheckAt = 0;
 let pwaUpdateDismissed = false;
 let pwaReloading = false;
+let uploadWakeLock = null;
 
 initialize();
 
@@ -255,6 +258,9 @@ async function initialize() {
 
   try {
     const currentSession = await session();
+    if (currentSession?.appVersion) {
+      applyReleaseVersion(currentSession.appVersion);
+    }
     if (currentSession.authRequired && !currentSession.authenticated) {
       showLogin();
       return;
@@ -366,7 +372,10 @@ function bindEvents() {
   }
   elements.dropzone.addEventListener("drop", (event) => addSelectedFiles(event.dataTransfer.files));
 
-  uploadQueue.addEventListener("change", renderUploads);
+  uploadQueue.addEventListener("change", () => {
+    renderUploads();
+    void syncUploadWakeLock();
+  });
   uploadQueue.addEventListener("routechange", (event) => {
     transferRouteCheckID++;
     renderTransferStatus(event.detail?.route);
@@ -397,7 +406,7 @@ function bindEvents() {
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden") {
       stopOpenClawPolling();
-      uploadQueue.pauseForBackground();
+      void releaseUploadWakeLock();
       return;
     }
     if (state.view === "openclaw" && state.openclawSubTab === "container" && canControlOpenClaw()) {
@@ -407,6 +416,7 @@ function bindEvents() {
     if (resumedUploads > 0) {
       showToast("继续上传", `${resumedUploads} 个任务已从服务器进度继续`);
     }
+    void syncUploadWakeLock();
     if (
       document.visibilityState === "visible" &&
       Date.now() - lastTransferRouteCheck > 30_000
@@ -3047,22 +3057,70 @@ async function checkForAppUpdate(force = false) {
     if (!response.ok) return;
     const payload = await response.json();
     const version = String(payload?.version || "");
+    const releaseVersion = String(payload?.appVersion || "");
+    if (releaseVersion && !initialReleaseVersion) {
+      applyReleaseVersion(releaseVersion);
+    }
     if (!version) return;
     if (!initialAppVersion) {
       initialAppVersion = version;
       return;
     }
     if (version !== initialAppVersion) {
-      showPWAUpdateBanner();
+      showPWAUpdateBanner(releaseVersion);
     }
   } catch {
     // Ignore transient offline errors.
   }
 }
 
-function showPWAUpdateBanner() {
+function applyReleaseVersion(version) {
+  const clean = String(version || "").trim();
+  if (!clean) return;
+  initialReleaseVersion = clean;
+  const label = clean.startsWith("v") ? clean : `v${clean}`;
+  document.querySelectorAll("[data-app-version]").forEach((node) => {
+    node.textContent = label;
+  });
+}
+
+function showPWAUpdateBanner(nextReleaseVersion = "") {
   if (pwaUpdateDismissed || !elements.pwaUpdateBanner) return;
+  if (elements.pwaUpdateTitle) {
+    const clean = String(nextReleaseVersion || "").trim();
+    const label = clean ? (clean.startsWith("v") ? clean : `v${clean}`) : "";
+    elements.pwaUpdateTitle.textContent = label ? `发现新版本 ${label}` : "发现新版本";
+  }
   elements.pwaUpdateBanner.hidden = false;
+}
+
+async function syncUploadWakeLock() {
+  if (!("wakeLock" in navigator)) return;
+  const active = uploadQueue.hasActiveUploads() && document.visibilityState === "visible";
+  if (!active) {
+    await releaseUploadWakeLock();
+    return;
+  }
+  if (uploadWakeLock && !uploadWakeLock.released) return;
+  try {
+    uploadWakeLock = await navigator.wakeLock.request("screen");
+    uploadWakeLock.addEventListener("release", () => {
+      uploadWakeLock = null;
+    });
+  } catch {
+    // Wake Lock may be unavailable or denied in low-power mode.
+  }
+}
+
+async function releaseUploadWakeLock() {
+  if (!uploadWakeLock) return;
+  const sentinel = uploadWakeLock;
+  uploadWakeLock = null;
+  try {
+    await sentinel.release();
+  } catch {
+    // Ignore release errors.
+  }
 }
 
 async function applyPWAUpdate() {

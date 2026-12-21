@@ -81,8 +81,9 @@ func (s *Server) routes() http.Handler {
 
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{
-			"status":  "ok",
-			"version": webassets.Version(),
+			"status":     "ok",
+			"version":    webassets.Version(),
+			"appVersion": webassets.AppVersion,
 		})
 	})
 	mux.HandleFunc("GET /api/session", func(w http.ResponseWriter, r *http.Request) {
@@ -90,6 +91,7 @@ func (s *Server) routes() http.Handler {
 		payload := map[string]any{
 			"authenticated": ok,
 			"authRequired":  s.auth.enabled(),
+			"appVersion":    webassets.AppVersion,
 		}
 		if ok {
 			payload["user"] = s.users.viewForPrincipal(principal)
