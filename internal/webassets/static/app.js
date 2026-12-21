@@ -145,7 +145,9 @@ const elements = {
   openclawError: document.querySelector("#openclaw-error"),
   openclawHealthValue: document.querySelector("#openclaw-health-value"),
   openclawUptimeValue: document.querySelector("#openclaw-uptime-value"),
+  openclawCpuLabel: document.querySelector("#openclaw-cpu-label"),
   openclawCpuValue: document.querySelector("#openclaw-cpu-value"),
+  openclawMemoryLabel: document.querySelector("#openclaw-memory-label"),
   openclawMemoryValue: document.querySelector("#openclaw-memory-value"),
   openclawUpdatedAt: document.querySelector("#openclaw-updated-at"),
   previewDialog: document.querySelector("#preview-dialog"),
@@ -665,9 +667,12 @@ function renderFiles() {
 function fileRowTemplate(entry, recent = false) {
   const isDirectory = entry.type === "directory";
   const type = fileType(entry);
+  const uploaderTag = recent && entry.uploadedBy
+    ? `<span class="recent-uploader">${escapeHTML(entry.uploadedBy)}</span>`
+    : "";
   const mobileMeta = isDirectory
     ? `文件夹，${formatDate(entry.modifiedAt)}`
-    : `${formatBytes(entry.size)}，${formatDate(entry.modifiedAt)}`;
+    : `${formatBytes(entry.size)}，${formatDate(recent && entry.uploadedAt ? entry.uploadedAt : entry.modifiedAt)}${recent && entry.uploadedBy ? ` · ${entry.uploadedBy}` : ""}`;
   const timeLabel = recent && entry.uploadedAt
     ? formatDate(entry.uploadedAt)
     : formatDate(entry.modifiedAt);
@@ -694,7 +699,7 @@ function fileRowTemplate(entry, recent = false) {
             data-action="${isDirectory ? "open" : ((entry.preview || entry.previewTooLarge) ? "preview" : "download")}"
             data-path="${escapeHTML(entry.path)}"
             data-entry="${encodeEntry(entry)}">
-            <strong>${escapeHTML(entry.name)}</strong>
+            <strong>${escapeHTML(entry.name)}</strong>${uploaderTag}
           </button>
           <span class="file-mobile-meta">${escapeHTML(mobileMeta)}</span>
         </div>
@@ -2327,12 +2332,20 @@ function renderOpenClawStatus(status) {
   elements.openclawUptimeValue.textContent = running && status.startedAt
     ? formatUptime(status.startedAt)
     : "--";
-  elements.openclawCpuValue.textContent = running && typeof status.cpuPercent === "number"
+  const isHostMetrics = status.metricsSource === "host";
+  if (elements.openclawCpuLabel) {
+    elements.openclawCpuLabel.textContent = isHostMetrics ? "Mac 整机 CPU" : "容器 CPU";
+  }
+  if (elements.openclawMemoryLabel) {
+    elements.openclawMemoryLabel.textContent = isHostMetrics ? "Mac 整机内存" : "容器内存";
+  }
+  const hasMetrics = isHostMetrics || running;
+  elements.openclawCpuValue.textContent = hasMetrics && typeof status.cpuPercent === "number"
     ? `${status.cpuPercent.toFixed(1)}%`
     : "--";
-  elements.openclawMemoryValue.textContent = running && status.memoryUsageBytes > 0
+  elements.openclawMemoryValue.textContent = hasMetrics && status.memoryUsageBytes > 0
     ? (status.memoryLimitBytes > 0
-        ? `${formatBytes(status.memoryUsageBytes)} / ${formatBytes(status.memoryLimitBytes)}`
+        ? `${formatBytes(status.memoryUsageBytes)} / ${formatBytes(status.memoryLimitBytes)}${status.memoryPercent > 0 ? ` (${status.memoryPercent.toFixed(0)}%)` : ""}`
         : formatBytes(status.memoryUsageBytes))
     : "--";
 

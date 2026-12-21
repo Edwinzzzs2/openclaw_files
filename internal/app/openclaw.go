@@ -15,9 +15,11 @@ import (
 )
 
 type openClawController struct {
-	containerName string
-	socketPath    string
-	client        *http.Client
+	containerName  string
+	socketPath     string
+	hostMetricsURL string
+	client         *http.Client
+	httpClient     *http.Client
 }
 
 type openClawStatus struct {
@@ -31,14 +33,17 @@ type openClawStatus struct {
 	StartedAt        time.Time `json:"startedAt,omitempty"`
 	FinishedAt       time.Time `json:"finishedAt,omitempty"`
 	RestartCount     int       `json:"restartCount,omitempty"`
+	MetricsSource    string    `json:"metricsSource,omitempty"`
 	CPUPercent       float64   `json:"cpuPercent,omitempty"`
 	MemoryUsageBytes uint64    `json:"memoryUsageBytes,omitempty"`
 	MemoryLimitBytes uint64    `json:"memoryLimitBytes,omitempty"`
+	MemoryPercent    float64   `json:"memoryPercent,omitempty"`
+	MemoryPressure   string    `json:"memoryPressure,omitempty"`
 	CheckedAt        time.Time `json:"checkedAt"`
 	Error            string    `json:"error,omitempty"`
 }
 
-func newOpenClawController(containerName, socketPath string) *openClawController {
+func newOpenClawController(containerName, socketPath, hostMetricsURL string) *openClawController {
 	containerName = strings.TrimSpace(containerName)
 	if containerName == "" {
 		return nil
@@ -54,11 +59,15 @@ func newOpenClawController(containerName, socketPath string) *openClawController
 		DisableCompression: true,
 	}
 	return &openClawController{
-		containerName: containerName,
-		socketPath:    socketPath,
+		containerName:  containerName,
+		socketPath:     socketPath,
+		hostMetricsURL: strings.TrimSpace(hostMetricsURL),
 		client: &http.Client{
 			Transport: transport,
 			Timeout:   25 * time.Second,
+		},
+		httpClient: &http.Client{
+			Timeout: 3 * time.Second,
 		},
 	}
 }
@@ -132,14 +141,100 @@ func (c *openClawController) inspect(ctx context.Context) (openClawStatus, error
 		result.Health = raw.State.Health.Status
 	}
 
+	if c.hostMetricsURL != "" {
+		if hostMetrics, hostErr := c.fetchHostMetrics(ctx); hostErr == nil {
+			result.MetricsSource = "host"
+			result.CPUPercent = hostMetrics.cpuPercent
+			result.MemoryUsageBytes = hostMetrics.memoryUsedBytes
+			result.MemoryLimitBytes = hostMetrics.memoryTotalBytes
+			result.MemoryPercent = hostMetrics.memoryPercent
+			result.MemoryPressure = hostMetrics.memoryPressure
+			return result, nil
+		}
+	}
+
 	if result.Running {
 		if cpu, memUsage, memLimit, statsErr := c.fetchStats(ctx); statsErr == nil {
+			result.MetricsSource = "container"
 			result.CPUPercent = cpu
 			result.MemoryUsageBytes = memUsage
 			result.MemoryLimitBytes = memLimit
 		}
 	}
 	return result, nil
+}
+
+type hostMetricsSnapshot struct {
+	cpuPercent       float64
+	memoryUsedBytes  uint64
+	memoryTotalBytes uint64
+	memoryPercent    float64
+	memoryPressure   string
+}
+
+func (c *openClawController) fetchHostMetrics(ctx context.Context) (hostMetricsSnapshot, error) {
+	metricsCtx, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
+	defer cancel()
+
+	parsed, err := url.Parse(c.hostMetricsURL)
+	if err != nil {
+		return hostMetricsSnapshot{}, err
+	}
+	req, err := http.NewRequestWithContext(metricsCtx, http.MethodGet, c.hostMetricsURL, nil)
+	if err != nil {
+		return hostMetricsSnapshot{}, err
+	}
+	if strings.EqualFold(parsed.Hostname(), "host.docker.internal") {
+		port := parsed.Port()
+		if port != "" {
+			req.Host = "127.0.0.1:" + port
+		} else {
+			req.Host = "127.0.0.1"
+		}
+	}
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return hostMetricsSnapshot{}, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return hostMetricsSnapshot{}, fmt.Errorf("host metrics status %d", resp.StatusCode)
+	}
+
+	var payload struct {
+		System *struct {
+			CPU *struct {
+				Percent *float64 `json:"percent"`
+			} `json:"cpu"`
+			Memory *struct {
+				UsedBytes  uint64   `json:"used_bytes"`
+				TotalBytes uint64   `json:"total_bytes"`
+				Percent    *float64 `json:"percent"`
+				Pressure   string   `json:"pressure"`
+			} `json:"memory"`
+		} `json:"system"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 2*1024*1024)).Decode(&payload); err != nil {
+		return hostMetricsSnapshot{}, err
+	}
+	if payload.System == nil || payload.System.Memory == nil || payload.System.Memory.TotalBytes == 0 {
+		return hostMetricsSnapshot{}, errors.New("host metrics incomplete")
+	}
+
+	snapshot := hostMetricsSnapshot{
+		memoryUsedBytes:  payload.System.Memory.UsedBytes,
+		memoryTotalBytes: payload.System.Memory.TotalBytes,
+		memoryPressure:   payload.System.Memory.Pressure,
+	}
+	if payload.System.CPU != nil && payload.System.CPU.Percent != nil {
+		snapshot.cpuPercent = *payload.System.CPU.Percent
+	}
+	if payload.System.Memory.Percent != nil {
+		snapshot.memoryPercent = *payload.System.Memory.Percent
+	} else {
+		snapshot.memoryPercent = math.Round(float64(snapshot.memoryUsedBytes)/float64(snapshot.memoryTotalBytes)*1000) / 10
+	}
+	return snapshot, nil
 }
 
 func (c *openClawController) fetchStats(ctx context.Context) (float64, uint64, uint64, error) {

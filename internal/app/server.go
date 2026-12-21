@@ -42,7 +42,7 @@ func NewServer(config Config) (http.Handler, error) {
 		return nil, err
 	}
 	recent := newRecentStore(metadataDirectory, paths, config.MaxPreviewSize)
-	openclaw := newOpenClawController(config.OpenClawContainer, config.DockerSocketPath)
+	openclaw := newOpenClawController(config.OpenClawContainer, config.DockerSocketPath, config.HostMetricsURL)
 	server := &Server{
 		config:         config,
 		paths:          paths,

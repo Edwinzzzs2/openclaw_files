@@ -460,6 +460,7 @@ func (u *uploadManager) complete(metadata uploadMetadata) (recentEntry, error) {
 		Name:       finalName,
 		Path:       userRelative,
 		ServerPath: scopedPaths.serverPath(userRelative),
+		UploadedBy: metadata.Owner,
 		Size:       info.Size(),
 		ModifiedAt: info.ModTime(),
 		UploadedAt: time.Now().UTC(),

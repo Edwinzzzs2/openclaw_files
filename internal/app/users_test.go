@@ -177,6 +177,30 @@ func TestUserManagementAndRootIsolation(t *testing.T) {
 	if len(aliceRecent.Entries) != 1 || aliceRecent.Entries[0].Path != "alice-note.txt" {
 		t.Fatalf("expected only alice-note.txt in alice recent, got %+v", aliceRecent.Entries)
 	}
+	if aliceRecent.Entries[0].UploadedBy != "" {
+		t.Fatalf("expected uploadedBy hidden from regular user, got %q", aliceRecent.Entries[0].UploadedBy)
+	}
+
+	// Admin recent list includes uploadedBy for auditing.
+	adminRecentRes := doJSONRequest(t, handler, http.MethodGet, "/api/recent", nil, adminCookies)
+	if adminRecentRes.Code != http.StatusOK {
+		t.Fatalf("admin recent status=%d", adminRecentRes.Code)
+	}
+	var adminRecent struct {
+		Entries []recentEntry `json:"entries"`
+	}
+	if err := json.Unmarshal(adminRecentRes.Body.Bytes(), &adminRecent); err != nil {
+		t.Fatalf("decode admin recent: %v", err)
+	}
+	foundAliceUploader := false
+	for _, entry := range adminRecent.Entries {
+		if entry.Name == "alice-note.txt" && entry.UploadedBy == "alice" {
+			foundAliceUploader = true
+		}
+	}
+	if !foundAliceUploader {
+		t.Fatalf("expected admin recent to include uploadedBy=alice, got %+v", adminRecent.Entries)
+	}
 
 	// Admin updates alice's password -> alice's existing session cookie must be invalidated.
 	updateRes := doJSONRequest(t, handler, http.MethodPut, "/api/admin/users/alice", map[string]any{

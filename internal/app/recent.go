@@ -19,6 +19,7 @@ type recentEntry struct {
 	Name            string    `json:"name"`
 	Path            string    `json:"path"`
 	ServerPath      string    `json:"serverPath"`
+	UploadedBy      string    `json:"uploadedBy,omitempty"`
 	Size            int64     `json:"size"`
 	ModifiedAt      time.Time `json:"modifiedAt"`
 	UploadedAt      time.Time `json:"uploadedAt"`
@@ -63,7 +64,7 @@ func (r *recentStore) add(entry recentEntry) error {
 	return writeJSONFileAtomic(r.filePath, filtered, 0o600)
 }
 
-func (r *recentStore) list(limit int, rootPath string) ([]recentEntry, error) {
+func (r *recentStore) list(limit int, rootPath string, includeUploader bool) ([]recentEntry, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
@@ -87,6 +88,9 @@ func (r *recentStore) list(limit int, rootPath string) ([]recentEntry, error) {
 		}
 		entry.Path = userRelative
 		entry.ServerPath = r.paths.serverPath(relative)
+		if !includeUploader {
+			entry.UploadedBy = ""
+		}
 		entry.Name = filepath.Base(absolute)
 		entry.Size = info.Size()
 		entry.ModifiedAt = info.ModTime()
@@ -162,7 +166,7 @@ func (s *Server) handleRecent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	limit := 50
-	entries, err := s.recent.list(limit, principal.RootPath)
+	entries, err := s.recent.list(limit, principal.RootPath, principal.isAdmin())
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, errors.New("无法读取最近上传记录"))
 		return

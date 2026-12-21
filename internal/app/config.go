@@ -33,6 +33,7 @@ type Config struct {
 	TransferSigningKey   string
 	OpenClawContainer    string
 	DockerSocketPath     string
+	HostMetricsURL       string
 }
 
 func LoadConfig() (Config, error) {
@@ -51,6 +52,7 @@ func LoadConfig() (Config, error) {
 		TransferSigningKey: strings.TrimSpace(os.Getenv("TRANSFER_SIGNING_KEY")),
 		OpenClawContainer:  strings.TrimSpace(os.Getenv("OPENCLAW_CONTAINER")),
 		DockerSocketPath:   envOrDefault("DOCKER_SOCKET_PATH", "/var/run/docker.sock"),
+		HostMetricsURL:     strings.TrimSpace(os.Getenv("HOST_METRICS_URL")),
 	}
 	if cfg.Password == "" {
 		cfg.Password = defaultAdminPassword

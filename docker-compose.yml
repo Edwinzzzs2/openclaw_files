@@ -21,6 +21,7 @@ services:
       TRANSFER_SIGNING_KEY: "${TRANSFER_SIGNING_KEY:-}"
       OPENCLAW_CONTAINER: "${OPENCLAW_CONTAINER:-}"
       DOCKER_SOCKET_PATH: "${DOCKER_SOCKET_PATH:-/var/run/docker.sock}"
+      HOST_METRICS_URL: "${HOST_METRICS_URL:-}"
     volumes:
       - "${HOST_STORAGE_PATH:-/home/xixili/.openclaw/workspace/xixili/tmpo}:/data"
     read_only: true
