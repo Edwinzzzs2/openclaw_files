@@ -9,6 +9,7 @@ import {
   extractSelection,
   listFiles,
   listUsers,
+  loadOpenClawStatus,
   loadRecent,
   loadStructuredPreview,
   loadTransferStatus,
@@ -18,6 +19,7 @@ import {
   prepareSelectionArchive,
   probeTransferEndpoint,
   renameSelection,
+  runOpenClawAction,
   session,
   updateUser,
 } from "./api.js";
@@ -31,6 +33,9 @@ const IOS_NATIVE_SAVE_LIMIT = 64 * 1024 * 1024;
 
 const state = {
   user: null,
+  openclawEnabled: false,
+  openclawStatus: null,
+  openclawBusy: false,
   users: [],
   editingUser: null,
   deletingUsername: "",
@@ -108,6 +113,8 @@ const elements = {
   userRootField: document.querySelector("#user-root-field"),
   userRootInput: document.querySelector("#user-root-input"),
   userPickRootButton: document.querySelector("#user-pick-root-button"),
+  userOpenClawField: document.querySelector("#user-openclaw-field"),
+  userOpenClawCheckbox: document.querySelector("#user-openclaw-checkbox"),
   userDisabledField: document.querySelector("#user-disabled-field"),
   userDisabledCheckbox: document.querySelector("#user-disabled-checkbox"),
   userFormError: document.querySelector("#user-form-error"),
@@ -115,6 +122,32 @@ const elements = {
   deleteUserDialog: document.querySelector("#delete-user-dialog"),
   deleteUserSummary: document.querySelector("#delete-user-summary"),
   confirmDeleteUserButton: document.querySelector("#confirm-delete-user-button"),
+  mobileMoreButton: document.querySelector("#mobile-more-button"),
+  moreSheetDialog: document.querySelector("#more-sheet-dialog"),
+  moreUserAvatar: document.querySelector("#more-user-avatar"),
+  moreUserName: document.querySelector("#more-user-name"),
+  moreUserRole: document.querySelector("#more-user-role"),
+  moreOpenClawButton: document.querySelector("#more-openclaw-button"),
+  moreOpenClawSummary: document.querySelector("#more-openclaw-summary"),
+  moreOpenClawDot: document.querySelector("#more-openclaw-dot"),
+  moreUsersButton: document.querySelector("#more-users-button"),
+  moreThemeButton: document.querySelector("#more-theme-button"),
+  moreThemeLabel: document.querySelector("#more-theme-label"),
+  moreLogoutButton: document.querySelector("#more-logout-button"),
+  refreshOpenClawButton: document.querySelector("#refresh-openclaw-button"),
+  openclawCard: document.querySelector("#openclaw-card"),
+  openclawStatusText: document.querySelector("#openclaw-status-text"),
+  openclawContainerName: document.querySelector("#openclaw-container-name"),
+  openclawImageName: document.querySelector("#openclaw-image-name"),
+  openclawSwitchLabel: document.querySelector("#openclaw-switch-label"),
+  openclawPowerSwitch: document.querySelector("#openclaw-power-switch"),
+  openclawRestartButton: document.querySelector("#openclaw-restart-button"),
+  openclawError: document.querySelector("#openclaw-error"),
+  openclawHealthValue: document.querySelector("#openclaw-health-value"),
+  openclawUptimeValue: document.querySelector("#openclaw-uptime-value"),
+  openclawCpuValue: document.querySelector("#openclaw-cpu-value"),
+  openclawMemoryValue: document.querySelector("#openclaw-memory-value"),
+  openclawUpdatedAt: document.querySelector("#openclaw-updated-at"),
   previewDialog: document.querySelector("#preview-dialog"),
   previewTitle: document.querySelector("#preview-title"),
   previewMeta: document.querySelector("#preview-meta"),
@@ -151,6 +184,7 @@ const elements = {
 };
 
 let toastTimer;
+let openclawPollTimer = 0;
 let transferRouteCheckID = 0;
 let lastTransferRouteCheck = 0;
 
@@ -168,7 +202,10 @@ async function initialize() {
       showLogin();
       return;
     }
-    await enterApplication(currentSession.user || null);
+    await enterApplication(
+      currentSession.user || null,
+      Boolean(currentSession.openclawEnabled),
+    );
   } catch (error) {
     showLogin(error?.message || "无法连接服务器");
   }
@@ -194,6 +231,31 @@ function bindEvents() {
   elements.userRoleSelect.addEventListener("change", syncUserRoleFields);
   elements.userPickRootButton.addEventListener("click", openUserRootPicker);
   elements.confirmDeleteUserButton.addEventListener("click", confirmDeleteUser);
+  elements.mobileMoreButton.addEventListener("click", openMoreSheet);
+  elements.moreSheetDialog.addEventListener("click", (event) => {
+    if (event.target === elements.moreSheetDialog) {
+      elements.moreSheetDialog.close();
+    }
+  });
+  elements.moreOpenClawButton.addEventListener("click", () => {
+    elements.moreSheetDialog.close();
+    switchView("openclaw");
+  });
+  elements.moreUsersButton.addEventListener("click", () => {
+    elements.moreSheetDialog.close();
+    switchView("users");
+  });
+  elements.moreThemeButton.addEventListener("click", () => {
+    toggleTheme();
+    updateMoreThemeLabel();
+  });
+  elements.moreLogoutButton.addEventListener("click", () => {
+    elements.moreSheetDialog.close();
+    void handleLogout();
+  });
+  elements.refreshOpenClawButton.addEventListener("click", () => refreshOpenClawStatus(false));
+  elements.openclawPowerSwitch.addEventListener("change", handleOpenClawSwitch);
+  elements.openclawRestartButton.addEventListener("click", handleOpenClawRestart);
   elements.chooseTargetButton.addEventListener("click", openFolderPicker);
   elements.filePicker.addEventListener("change", () => {
     addSelectedFiles(elements.filePicker.files);
@@ -288,8 +350,12 @@ function bindEvents() {
   }, 60_000);
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden") {
+      stopOpenClawPolling();
       uploadQueue.pauseForBackground();
       return;
+    }
+    if (state.view === "openclaw" && canControlOpenClaw()) {
+      startOpenClawPolling();
     }
     const resumedUploads = uploadQueue.resumeAfterBackground();
     if (resumedUploads > 0) {
@@ -319,7 +385,10 @@ async function handleLogin(event) {
     const username = elements.usernameInput.value.trim() || "admin";
     const result = await login(username, elements.passwordInput.value);
     elements.passwordInput.value = "";
-    await enterApplication(result?.user || null);
+    await enterApplication(
+      result?.user || null,
+      Boolean(result?.openclawEnabled),
+    );
   } catch (error) {
     elements.loginError.textContent = error?.message || "登录失败";
     elements.passwordInput.select();
@@ -329,6 +398,7 @@ async function handleLogin(event) {
 }
 
 async function handleLogout() {
+  stopOpenClawPolling();
   try {
     await logout();
   } finally {
@@ -340,17 +410,27 @@ function isAdmin() {
   return state.user?.role === "admin";
 }
 
-function allowedViews() {
-  return isAdmin()
-    ? ["files", "uploads", "recent", "users"]
-    : ["files", "uploads", "recent"];
+function canControlOpenClaw() {
+  return Boolean(state.openclawEnabled);
 }
 
-function applyUserState(user) {
+function allowedViews() {
+  const views = ["files", "uploads", "recent"];
+  if (canControlOpenClaw()) views.push("openclaw");
+  if (isAdmin()) views.push("users");
+  return views;
+}
+
+function applyUserState(user, openclawEnabled = false) {
   state.user = user || null;
+  state.openclawEnabled = Boolean(openclawEnabled);
   const admin = isAdmin();
+  const openclaw = canControlOpenClaw();
   document.querySelectorAll("[data-admin-only]").forEach((node) => {
     node.hidden = !admin;
+  });
+  document.querySelectorAll("[data-openclaw-only]").forEach((node) => {
+    node.hidden = !openclaw;
   });
   if (state.user?.username) {
     elements.currentUserBadge.textContent = state.user.username;
@@ -358,14 +438,20 @@ function applyUserState(user) {
       ? `当前用户: ${state.user.username}\n根目录: ${state.user.serverRootPath}`
       : `当前用户: ${state.user.username}`;
     elements.currentUserBadge.hidden = false;
+    elements.moreUserAvatar.textContent = state.user.username.slice(0, 1).toUpperCase();
+    elements.moreUserName.textContent = state.user.username;
+    const roleLabel = admin ? "管理员" : "普通用户";
+    const rootLabel = state.user.rootPath ? `/${state.user.rootPath}` : "/";
+    elements.moreUserRole.textContent = `${roleLabel} · ${rootLabel}`;
   } else {
     elements.currentUserBadge.textContent = "";
     elements.currentUserBadge.hidden = true;
   }
+  updateMoreThemeLabel();
 }
 
-async function enterApplication(user = null) {
-  applyUserState(user);
+async function enterApplication(user = null, openclawEnabled = false) {
+  applyUserState(user, openclawEnabled);
   state.currentPath = "";
   state.uploadTarget = "";
   state.selectedPaths.clear();
@@ -470,11 +556,14 @@ function renderTransferStatus(route) {
 }
 
 function showLogin(message = "") {
-  applyUserState(null);
+  stopOpenClawPolling();
+  if (elements.moreSheetDialog?.open) elements.moreSheetDialog.close();
+  applyUserState(null, false);
   state.currentPath = "";
   state.uploadTarget = "";
   state.entries = [];
   state.users = [];
+  state.openclawStatus = null;
   state.selectedPaths.clear();
   elements.appShell.hidden = true;
   elements.loginScreen.hidden = false;
@@ -502,12 +591,21 @@ function switchView(view, updateHash = true) {
   document.querySelectorAll("[data-view]").forEach((button) => {
     button.classList.toggle("active", button.dataset.view === view);
   });
+  elements.mobileMoreButton.classList.toggle(
+    "active",
+    view === "users" || view === "openclaw",
+  );
   elements.searchWrap.hidden = view !== "files";
   if (updateHash && location.hash !== `#${view}`) {
     history.replaceState(null, "", `#${view}`);
   }
   if (view === "recent") refreshRecent();
   if (view === "users") refreshUsers();
+  if (view === "openclaw") {
+    startOpenClawPolling();
+  } else {
+    stopOpenClawPolling();
+  }
 }
 
 async function loadDirectory(path) {
@@ -1107,6 +1205,9 @@ function renderUsers() {
     const statusTags = [];
     if (user.builtIn) statusTags.push('<span class="role-badge subtle">系统内置</span>');
     if (isSelf) statusTags.push('<span class="role-badge accent">当前</span>');
+    if (user.role !== "admin" && user.canControlOpenClaw) {
+      statusTags.push('<span class="role-badge accent">小龙虾控制</span>');
+    }
     if (user.disabled) statusTags.push('<span class="role-badge danger">已禁用</span>');
 
     const actions = user.builtIn
@@ -1159,6 +1260,7 @@ function openCreateUserDialog() {
   elements.userRoleSelect.value = "user";
   elements.userRoleSelect.disabled = false;
   elements.userRootInput.value = "";
+  elements.userOpenClawCheckbox.checked = false;
   elements.userDisabledCheckbox.checked = false;
   elements.userDisabledCheckbox.disabled = false;
   elements.userFormError.textContent = "";
@@ -1180,6 +1282,7 @@ function openEditUserDialog(user) {
   elements.userRoleSelect.value = user.role || "user";
   elements.userRoleSelect.disabled = isSelf;
   elements.userRootInput.value = user.rootPath || "";
+  elements.userOpenClawCheckbox.checked = Boolean(user.canControlOpenClaw);
   elements.userDisabledCheckbox.checked = Boolean(user.disabled);
   elements.userDisabledCheckbox.disabled = isSelf;
   elements.userFormError.textContent = "";
@@ -1191,8 +1294,10 @@ function openEditUserDialog(user) {
 function syncUserRoleFields() {
   const adminRole = elements.userRoleSelect.value === "admin";
   elements.userRootField.hidden = adminRole;
+  elements.userOpenClawField.hidden = adminRole;
   if (adminRole) {
     elements.userRootInput.value = "";
+    elements.userOpenClawCheckbox.checked = true;
   }
 }
 
@@ -1213,6 +1318,7 @@ async function handleSaveUser(event) {
   const password = elements.userPasswordInput.value;
   const role = elements.userRoleSelect.value;
   const rootPath = role === "admin" ? "" : elements.userRootInput.value.trim();
+  const canControlOpenClaw = role === "admin" ? true : elements.userOpenClawCheckbox.checked;
   const disabled = elements.userDisabledCheckbox.checked;
 
   elements.userSubmitButton.disabled = true;
@@ -1222,6 +1328,7 @@ async function handleSaveUser(event) {
         password,
         role,
         rootPath,
+        canControlOpenClaw,
         disabled,
       });
       showToast("用户已更新", state.editingUser.username);
@@ -1231,6 +1338,7 @@ async function handleSaveUser(event) {
         password,
         role,
         rootPath,
+        canControlOpenClaw,
         disabled,
       });
       showToast("用户已创建", username);
@@ -1912,6 +2020,7 @@ function applyTheme(theme) {
   localStorage.setItem("clawfiles-theme", theme);
   const themeColor = document.querySelector('meta[name="theme-color"]');
   themeColor.content = theme === "dark" ? "#000000" : "#f5f5f7";
+  updateMoreThemeLabel();
 }
 
 function uploadStatusText(item) {
@@ -2106,10 +2215,208 @@ function escapeHTML(value) {
     .replaceAll("'", "&#039;");
 }
 
-function registerServiceWorker() {
-  if ("serviceWorker" in navigator) {
-    navigator.serviceWorker.register("/sw.js").catch(() => {
-      // The web app still works when service workers are unavailable.
-    });
+function openMoreSheet() {
+  updateMoreThemeLabel();
+  elements.moreSheetDialog.showModal();
+  if (canControlOpenClaw()) {
+    void refreshOpenClawStatus(true);
   }
+}
+
+function updateMoreThemeLabel() {
+  if (!elements.moreThemeLabel) return;
+  const isDark = elements.root.dataset.theme === "dark";
+  elements.moreThemeLabel.textContent = isDark ? "当前：深色模式（点击切换浅色）" : "当前：浅色模式（点击切换深色）";
+}
+
+function startOpenClawPolling() {
+  stopOpenClawPolling();
+  if (!canControlOpenClaw()) return;
+  void refreshOpenClawStatus(true);
+  openclawPollTimer = window.setInterval(() => {
+    if (
+      document.visibilityState === "visible" &&
+      state.view === "openclaw" &&
+      !state.openclawBusy
+    ) {
+      void refreshOpenClawStatus(true);
+    }
+  }, 5000);
+}
+
+function stopOpenClawPolling() {
+  if (openclawPollTimer) {
+    clearInterval(openclawPollTimer);
+    openclawPollTimer = 0;
+  }
+}
+
+async function refreshOpenClawStatus(silent = false) {
+  if (!canControlOpenClaw()) return;
+  try {
+    const status = await loadOpenClawStatus();
+    state.openclawStatus = status;
+    renderOpenClawStatus(status);
+  } catch (error) {
+    if (!silent) {
+      showToast("无法获取小龙虾状态", error?.message || "请求失败");
+    }
+  }
+}
+
+function renderOpenClawStatus(status) {
+  if (!status) return;
+  const running = Boolean(status.running);
+  const exists = Boolean(status.exists);
+  const health = String(status.health || "").toLowerCase();
+  const rawState = String(status.status || "").toLowerCase();
+
+  let visualState = "stopped";
+  let statusLabel = "已停止";
+  if (status.error) {
+    visualState = "error";
+    statusLabel = "连接异常";
+  } else if (!exists) {
+    visualState = "error";
+    statusLabel = "未找到容器";
+  } else if (rawState === "restarting") {
+    visualState = "starting";
+    statusLabel = "正在重启";
+  } else if (running) {
+    if (health === "starting") {
+      visualState = "starting";
+      statusLabel = "启动中";
+    } else if (health === "unhealthy") {
+      visualState = "error";
+      statusLabel = "运行异常";
+    } else if (health === "healthy") {
+      visualState = "running";
+      statusLabel = "运行中 · 健康";
+    } else {
+      visualState = "running";
+      statusLabel = "运行中";
+    }
+  }
+
+  elements.openclawCard.dataset.state = visualState;
+  elements.openclawStatusText.textContent = statusLabel;
+  elements.openclawContainerName.textContent = status.container || "OpenClaw";
+  elements.openclawImageName.textContent = status.image || (exists ? "Docker 容器" : "请检查 OPENCLAW_CONTAINER 配置");
+
+  elements.openclawPowerSwitch.checked = running;
+  elements.openclawPowerSwitch.disabled = state.openclawBusy || !exists || Boolean(status.error);
+  elements.openclawRestartButton.disabled = state.openclawBusy || !exists || Boolean(status.error);
+  elements.openclawSwitchLabel.textContent = running ? "运行中" : "已停止";
+
+  if (status.error) {
+    elements.openclawError.textContent = status.error;
+    elements.openclawError.hidden = false;
+  } else {
+    elements.openclawError.textContent = "";
+    elements.openclawError.hidden = true;
+  }
+
+  const healthMap = {
+    healthy: "健康 (healthy)",
+    starting: "启动检查中",
+    unhealthy: "不健康",
+  };
+  elements.openclawHealthValue.textContent = running
+    ? (healthMap[health] || "正常")
+    : "未运行";
+  elements.openclawUptimeValue.textContent = running && status.startedAt
+    ? formatUptime(status.startedAt)
+    : "--";
+  elements.openclawCpuValue.textContent = running && typeof status.cpuPercent === "number"
+    ? `${status.cpuPercent.toFixed(1)}%`
+    : "--";
+  elements.openclawMemoryValue.textContent = running && status.memoryUsageBytes > 0
+    ? (status.memoryLimitBytes > 0
+        ? `${formatBytes(status.memoryUsageBytes)} / ${formatBytes(status.memoryLimitBytes)}`
+        : formatBytes(status.memoryUsageBytes))
+    : "--";
+
+  const checkedTime = status.checkedAt
+    ? new Date(status.checkedAt).toLocaleTimeString("zh-CN", { hour12: false })
+    : "";
+  elements.openclawUpdatedAt.textContent = checkedTime
+    ? `每 5 秒自动刷新 · 上次更新 ${checkedTime}`
+    : "每 5 秒自动刷新";
+
+  if (elements.moreOpenClawSummary && elements.moreOpenClawDot) {
+    elements.moreOpenClawSummary.textContent = `${statusLabel} · ${status.container || "OpenClaw"}`;
+    elements.moreOpenClawDot.dataset.state = visualState;
+    elements.moreOpenClawDot.hidden = false;
+  }
+}
+
+async function handleOpenClawSwitch() {
+  if (state.openclawBusy) return;
+  const targetRunning = elements.openclawPowerSwitch.checked;
+  const action = targetRunning ? "start" : "stop";
+  await executeOpenClawAction(action, targetRunning ? "正在启动小龙虾" : "正在停止小龙虾");
+}
+
+async function handleOpenClawRestart() {
+  if (state.openclawBusy) return;
+  await executeOpenClawAction("restart", "正在重启小龙虾");
+}
+
+async function executeOpenClawAction(action, progressLabel) {
+  state.openclawBusy = true;
+  const previousRestartText = elements.openclawRestartButton.textContent;
+  elements.openclawPowerSwitch.disabled = true;
+  elements.openclawRestartButton.disabled = true;
+  if (action === "restart") {
+    elements.openclawRestartButton.textContent = "正在重启…";
+  }
+  elements.openclawStatusText.textContent = progressLabel;
+  elements.openclawCard.dataset.state = "starting";
+  try {
+    const status = await runOpenClawAction(action);
+    state.openclawStatus = status;
+    renderOpenClawStatus(status);
+    const doneTitle = action === "restart"
+      ? "小龙虾已重启"
+      : action === "start"
+        ? "小龙虾已启动"
+        : "小龙虾已停止";
+    showToast(doneTitle, status.container || "");
+  } catch (error) {
+    showToast("操作失败", error?.message || "请求失败");
+    await refreshOpenClawStatus(true);
+  } finally {
+    state.openclawBusy = false;
+    elements.openclawRestartButton.textContent = previousRestartText;
+    if (state.openclawStatus) {
+      renderOpenClawStatus(state.openclawStatus);
+    }
+  }
+}
+
+function formatUptime(startedAt) {
+  const started = new Date(startedAt).getTime();
+  if (!Number.isFinite(started)) return "--";
+  const seconds = Math.max(0, Math.floor((Date.now() - started) / 1000));
+  const days = Math.floor(seconds / 86400);
+  const hours = Math.floor((seconds % 86400) / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  if (days > 0) return `${days} 天 ${hours} 小时`;
+  if (hours > 0) return `${hours} 小时 ${minutes} 分钟`;
+  if (minutes > 0) return `${minutes} 分钟`;
+  return `${seconds} 秒`;
+}
+
+function registerServiceWorker() {
+  if (!("serviceWorker" in navigator)) return;
+  const hadController = Boolean(navigator.serviceWorker.controller);
+  let reloaded = false;
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    if (!hadController || reloaded) return;
+    reloaded = true;
+    location.reload();
+  });
+  navigator.serviceWorker.register("/sw.js").catch(() => {
+    // The web app still works when service workers are unavailable.
+  });
 }

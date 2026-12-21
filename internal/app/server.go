@@ -21,6 +21,7 @@ type Server struct {
 	recent         *recentStore
 	uploads        *uploadManager
 	transfer       *transferManager
+	openclaw       *openClawController
 	archiveTickets *archiveTicketStore
 	handler        http.Handler
 }
@@ -41,12 +42,14 @@ func NewServer(config Config) (http.Handler, error) {
 		return nil, err
 	}
 	recent := newRecentStore(metadataDirectory, paths, config.MaxPreviewSize)
+	openclaw := newOpenClawController(config.OpenClawContainer, config.DockerSocketPath)
 	server := &Server{
 		config:         config,
 		paths:          paths,
 		users:          users,
-		auth:           newAuthenticator(config.Password, config.CookieSecure, users),
+		auth:           newAuthenticator(config.Password, config.CookieSecure, openclaw.enabled(), users),
 		recent:         recent,
+		openclaw:       openclaw,
 		archiveTickets: newArchiveTicketStore(),
 	}
 	transfer, err := newTransferManager(metadataDirectory, config)
@@ -84,6 +87,9 @@ func (s *Server) routes() http.Handler {
 		}
 		if ok {
 			payload["user"] = s.users.viewForPrincipal(principal)
+			if principal.canManageOpenClaw() {
+				payload["openclawEnabled"] = s.openclaw.enabled()
+			}
 		}
 		writeJSON(w, http.StatusOK, payload)
 	})
@@ -109,6 +115,8 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /api/admin/users", s.handleCreateUser)
 	mux.HandleFunc("PUT /api/admin/users/{username}", s.handleUpdateUser)
 	mux.HandleFunc("DELETE /api/admin/users/{username}", s.handleDeleteUser)
+	mux.HandleFunc("GET /api/admin/openclaw/status", s.handleOpenClawStatus)
+	mux.HandleFunc("POST /api/admin/openclaw/action", s.handleOpenClawAction)
 
 	mux.HandleFunc("GET /api/files", s.handleListFiles)
 	mux.HandleFunc("POST /api/selection/delete", s.handleDeleteSelection)

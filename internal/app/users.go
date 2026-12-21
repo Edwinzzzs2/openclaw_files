@@ -30,36 +30,43 @@ const (
 )
 
 type authPrincipal struct {
-	Username  string
-	Role      string
-	RootPath  string
-	BuiltIn   bool
-	FromToken bool
+	Username           string
+	Role               string
+	RootPath           string
+	CanControlOpenClaw bool
+	BuiltIn            bool
+	FromToken          bool
 }
 
 func (p authPrincipal) isAdmin() bool {
 	return p.Role == roleAdmin
 }
 
+func (p authPrincipal) canManageOpenClaw() bool {
+	return p.isAdmin() || p.CanControlOpenClaw
+}
+
 type userRecord struct {
-	Username     string    `json:"username"`
-	Role         string    `json:"role"`
-	RootPath     string    `json:"rootPath"`
-	PasswordHash string    `json:"passwordHash"`
-	Disabled     bool      `json:"disabled,omitempty"`
-	CreatedAt    time.Time `json:"createdAt"`
-	UpdatedAt    time.Time `json:"updatedAt"`
+	Username           string    `json:"username"`
+	Role               string    `json:"role"`
+	RootPath           string    `json:"rootPath"`
+	CanControlOpenClaw bool      `json:"canControlOpenClaw,omitempty"`
+	PasswordHash       string    `json:"passwordHash"`
+	Disabled           bool      `json:"disabled,omitempty"`
+	CreatedAt          time.Time `json:"createdAt"`
+	UpdatedAt          time.Time `json:"updatedAt"`
 }
 
 type userView struct {
-	Username       string    `json:"username"`
-	Role           string    `json:"role"`
-	RootPath       string    `json:"rootPath"`
-	ServerRootPath string    `json:"serverRootPath"`
-	Disabled       bool      `json:"disabled,omitempty"`
-	BuiltIn        bool      `json:"builtIn,omitempty"`
-	CreatedAt      time.Time `json:"createdAt,omitempty"`
-	UpdatedAt      time.Time `json:"updatedAt,omitempty"`
+	Username           string    `json:"username"`
+	Role               string    `json:"role"`
+	RootPath           string    `json:"rootPath"`
+	ServerRootPath     string    `json:"serverRootPath"`
+	CanControlOpenClaw bool      `json:"canControlOpenClaw,omitempty"`
+	Disabled           bool      `json:"disabled,omitempty"`
+	BuiltIn            bool      `json:"builtIn,omitempty"`
+	CreatedAt          time.Time `json:"createdAt,omitempty"`
+	UpdatedAt          time.Time `json:"updatedAt,omitempty"`
 }
 
 type userStore struct {
@@ -137,23 +144,25 @@ func (u *userStore) get(username string) (userRecord, bool) {
 
 func (u *userStore) viewForPrincipal(principal authPrincipal) userView {
 	return userView{
-		Username:       principal.Username,
-		Role:           principal.Role,
-		RootPath:       principal.RootPath,
-		ServerRootPath: u.paths.serverPath(principal.RootPath),
-		BuiltIn:        principal.BuiltIn,
+		Username:           principal.Username,
+		Role:               principal.Role,
+		RootPath:           principal.RootPath,
+		ServerRootPath:     u.paths.serverPath(principal.RootPath),
+		CanControlOpenClaw: principal.canManageOpenClaw(),
+		BuiltIn:            principal.BuiltIn,
 	}
 }
 
 func (u *userStore) viewForRecord(record userRecord) userView {
 	return userView{
-		Username:       record.Username,
-		Role:           record.Role,
-		RootPath:       record.RootPath,
-		ServerRootPath: u.paths.serverPath(record.RootPath),
-		Disabled:       record.Disabled,
-		CreatedAt:      record.CreatedAt,
-		UpdatedAt:      record.UpdatedAt,
+		Username:           record.Username,
+		Role:               record.Role,
+		RootPath:           record.RootPath,
+		ServerRootPath:     u.paths.serverPath(record.RootPath),
+		CanControlOpenClaw: record.Role == roleAdmin || record.CanControlOpenClaw,
+		Disabled:           record.Disabled,
+		CreatedAt:          record.CreatedAt,
+		UpdatedAt:          record.UpdatedAt,
 	}
 }
 
@@ -164,11 +173,12 @@ func (u *userStore) listViews(hasBuiltInAdmin bool) []userView {
 	views := make([]userView, 0, len(u.users)+1)
 	if hasBuiltInAdmin {
 		views = append(views, userView{
-			Username:       builtInAdminUsername,
-			Role:           roleAdmin,
-			RootPath:       "",
-			ServerRootPath: u.paths.serverPath(""),
-			BuiltIn:        true,
+			Username:           builtInAdminUsername,
+			Role:               roleAdmin,
+			RootPath:           "",
+			ServerRootPath:     u.paths.serverPath(""),
+			CanControlOpenClaw: true,
+			BuiltIn:            true,
 		})
 	}
 	records := make([]userRecord, 0, len(u.users))
@@ -184,7 +194,7 @@ func (u *userStore) listViews(hasBuiltInAdmin bool) []userView {
 	return views
 }
 
-func (u *userStore) create(rawUsername, password, role, rawRootPath string, disabled bool) (userView, error) {
+func (u *userStore) create(rawUsername, password, role, rawRootPath string, canControlOpenClaw, disabled bool) (userView, error) {
 	username, err := validateUsername(rawUsername)
 	if err != nil {
 		return userView{}, err
@@ -200,7 +210,9 @@ func (u *userStore) create(rawUsername, password, role, rawRootPath string, disa
 		return userView{}, err
 	}
 	rootPath := ""
-	if role != roleAdmin {
+	if role == roleAdmin {
+		canControlOpenClaw = true
+	} else {
 		rootPath, err = u.paths.ensureSubdirectory(rawRootPath)
 		if err != nil {
 			return userView{}, err
@@ -213,13 +225,14 @@ func (u *userStore) create(rawUsername, password, role, rawRootPath string, disa
 
 	now := time.Now().UTC()
 	record := userRecord{
-		Username:     username,
-		Role:         role,
-		RootPath:     rootPath,
-		PasswordHash: passwordHash,
-		Disabled:     disabled,
-		CreatedAt:    now,
-		UpdatedAt:    now,
+		Username:           username,
+		Role:               role,
+		RootPath:           rootPath,
+		CanControlOpenClaw: canControlOpenClaw,
+		PasswordHash:       passwordHash,
+		Disabled:           disabled,
+		CreatedAt:          now,
+		UpdatedAt:          now,
 	}
 
 	u.mu.Lock()
@@ -235,7 +248,7 @@ func (u *userStore) create(rawUsername, password, role, rawRootPath string, disa
 	return u.viewForRecord(record), nil
 }
 
-func (u *userStore) update(rawUsername, password, role, rawRootPath string, disabled bool) (userView, error) {
+func (u *userStore) update(rawUsername, password, role, rawRootPath string, canControlOpenClaw, disabled bool) (userView, error) {
 	username := normalizeUsername(rawUsername)
 	if username == builtInAdminUsername {
 		return userView{}, errors.New("系统内置管理员不支持在此修改")
@@ -250,7 +263,9 @@ func (u *userStore) update(rawUsername, password, role, rawRootPath string, disa
 		}
 	}
 	rootPath := ""
-	if role != roleAdmin {
+	if role == roleAdmin {
+		canControlOpenClaw = true
+	} else {
 		rootPath, err = u.paths.ensureSubdirectory(rawRootPath)
 		if err != nil {
 			return userView{}, err
@@ -266,6 +281,7 @@ func (u *userStore) update(rawUsername, password, role, rawRootPath string, disa
 	updated := existing
 	updated.Role = role
 	updated.RootPath = rootPath
+	updated.CanControlOpenClaw = canControlOpenClaw
 	updated.Disabled = disabled
 	updated.UpdatedAt = time.Now().UTC()
 	if password != "" {
@@ -437,11 +453,12 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var request struct {
-		Username string `json:"username"`
-		Password string `json:"password"`
-		Role     string `json:"role"`
-		RootPath string `json:"rootPath"`
-		Disabled bool   `json:"disabled"`
+		Username           string `json:"username"`
+		Password           string `json:"password"`
+		Role               string `json:"role"`
+		RootPath           string `json:"rootPath"`
+		CanControlOpenClaw bool   `json:"canControlOpenClaw"`
+		Disabled           bool   `json:"disabled"`
 	}
 	if err := decodeJSON(w, r, &request); err != nil {
 		writeError(w, http.StatusBadRequest, errors.New("创建用户请求格式错误"))
@@ -452,6 +469,7 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 		request.Password,
 		request.Role,
 		request.RootPath,
+		request.CanControlOpenClaw,
 		request.Disabled,
 	)
 	if err != nil {
@@ -473,10 +491,11 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 	}
 	targetUsername := normalizeUsername(r.PathValue("username"))
 	var request struct {
-		Password string `json:"password"`
-		Role     string `json:"role"`
-		RootPath string `json:"rootPath"`
-		Disabled bool   `json:"disabled"`
+		Password           string `json:"password"`
+		Role               string `json:"role"`
+		RootPath           string `json:"rootPath"`
+		CanControlOpenClaw bool   `json:"canControlOpenClaw"`
+		Disabled           bool   `json:"disabled"`
 	}
 	if err := decodeJSON(w, r, &request); err != nil {
 		writeError(w, http.StatusBadRequest, errors.New("更新用户请求格式错误"))
@@ -491,6 +510,7 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 		request.Password,
 		request.Role,
 		request.RootPath,
+		request.CanControlOpenClaw,
 		request.Disabled,
 	)
 	if err != nil {

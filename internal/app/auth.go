@@ -45,15 +45,16 @@ type loginAttempt struct {
 }
 
 type authenticator struct {
-	password     string
-	cookieSecure bool
-	users        *userStore
-	key          []byte
-	mu           sync.Mutex
-	attempts     map[string]loginAttempt
+	password        string
+	cookieSecure    bool
+	openclawEnabled bool
+	users           *userStore
+	key             []byte
+	mu              sync.Mutex
+	attempts        map[string]loginAttempt
 }
 
-func newAuthenticator(password string, cookieSecure bool, users *userStore) *authenticator {
+func newAuthenticator(password string, cookieSecure, openclawEnabled bool, users *userStore) *authenticator {
 	var key []byte
 	if password != "" {
 		sum := sha256.Sum256([]byte("clawfiles/session/" + password))
@@ -63,11 +64,12 @@ func newAuthenticator(password string, cookieSecure bool, users *userStore) *aut
 		_, _ = rand.Read(key)
 	}
 	return &authenticator{
-		password:     password,
-		cookieSecure: cookieSecure,
-		users:        users,
-		key:          key,
-		attempts:     make(map[string]loginAttempt),
+		password:        password,
+		cookieSecure:    cookieSecure,
+		openclawEnabled: openclawEnabled,
+		users:           users,
+		key:             key,
+		attempts:        make(map[string]loginAttempt),
 	}
 }
 
@@ -133,10 +135,11 @@ func (a *authenticator) authenticate(r *http.Request) (authPrincipal, bool) {
 		return authPrincipal{}, false
 	}
 	return authPrincipal{
-		Username: record.Username,
-		Role:     record.Role,
-		RootPath: record.RootPath,
-		BuiltIn:  false,
+		Username:           record.Username,
+		Role:               record.Role,
+		RootPath:           record.RootPath,
+		CanControlOpenClaw: record.Role == roleAdmin || record.CanControlOpenClaw,
+		BuiltIn:            false,
 	}, true
 }
 
@@ -213,10 +216,11 @@ func (a *authenticator) login(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		principal = authPrincipal{
-			Username: record.Username,
-			Role:     record.Role,
-			RootPath: record.RootPath,
-			BuiltIn:  false,
+			Username:           record.Username,
+			Role:               record.Role,
+			RootPath:           record.RootPath,
+			CanControlOpenClaw: record.Role == roleAdmin || record.CanControlOpenClaw,
+			BuiltIn:            false,
 		}
 		version = sessionVersionForSecret(record.PasswordHash)
 	}
@@ -243,10 +247,14 @@ func (a *authenticator) login(w http.ResponseWriter, r *http.Request) {
 		Secure:   a.cookieSecure,
 		SameSite: http.SameSiteStrictMode,
 	})
-	writeJSON(w, http.StatusOK, map[string]any{
+	response := map[string]any{
 		"authenticated": true,
 		"user":          a.users.viewForPrincipal(principal),
-	})
+	}
+	if principal.canManageOpenClaw() {
+		response["openclawEnabled"] = a.openclawEnabled
+	}
+	writeJSON(w, http.StatusOK, response)
 }
 
 func (a *authenticator) logout(w http.ResponseWriter) {

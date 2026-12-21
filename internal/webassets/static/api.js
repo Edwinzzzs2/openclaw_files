@@ -84,6 +84,17 @@ export function deleteUser(username) {
   });
 }
 
+export function loadOpenClawStatus() {
+  return apiFetch("/api/admin/openclaw/status");
+}
+
+export function runOpenClawAction(action) {
+  return apiFetch("/api/admin/openclaw/action", {
+    method: "POST",
+    body: { action },
+  });
+}
+
 export function loadConfig() {
   return apiFetch("/api/config");
 }

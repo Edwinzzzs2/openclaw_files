@@ -31,6 +31,8 @@ type Config struct {
 	STUNTransferDomain   string
 	STUNWebhookToken     string
 	TransferSigningKey   string
+	OpenClawContainer    string
+	DockerSocketPath     string
 }
 
 func LoadConfig() (Config, error) {
@@ -47,6 +49,8 @@ func LoadConfig() (Config, error) {
 		STUNTransferDomain: strings.TrimSpace(os.Getenv("STUN_TRANSFER_DOMAIN")),
 		STUNWebhookToken:   strings.TrimSpace(os.Getenv("STUN_WEBHOOK_TOKEN")),
 		TransferSigningKey: strings.TrimSpace(os.Getenv("TRANSFER_SIGNING_KEY")),
+		OpenClawContainer:  strings.TrimSpace(os.Getenv("OPENCLAW_CONTAINER")),
+		DockerSocketPath:   envOrDefault("DOCKER_SOCKET_PATH", "/var/run/docker.sock"),
 	}
 	if cfg.Password == "" {
 		cfg.Password = defaultAdminPassword

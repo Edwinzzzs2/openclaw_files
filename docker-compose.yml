@@ -19,6 +19,8 @@ services:
       STUN_TRANSFER_DOMAIN: "${STUN_TRANSFER_DOMAIN:-}"
       STUN_WEBHOOK_TOKEN: "${STUN_WEBHOOK_TOKEN:-}"
       TRANSFER_SIGNING_KEY: "${TRANSFER_SIGNING_KEY:-}"
+      OPENCLAW_CONTAINER: "${OPENCLAW_CONTAINER:-}"
+      DOCKER_SOCKET_PATH: "${DOCKER_SOCKET_PATH:-/var/run/docker.sock}"
     volumes:
       - "${HOST_STORAGE_PATH:-/home/xixili/.openclaw/workspace/xixili/tmpo}:/data"
     read_only: true

@@ -52,6 +52,7 @@
           <button class="nav-button active" type="button" data-view="uploads">上传</button>
           <button class="nav-button" type="button" data-view="files">文件</button>
           <button class="nav-button" type="button" data-view="recent">最近</button>
+          <button class="nav-button" type="button" data-view="openclaw" data-openclaw-only hidden>小龙虾</button>
           <button class="nav-button" type="button" data-view="users" data-admin-only hidden>权限</button>
         </nav>
         <div class="topbar-spacer"></div>
@@ -207,6 +208,62 @@
           <div class="loading-state" id="users-loading" hidden>正在读取用户</div>
         </section>
       </section>
+
+      <section class="view" id="openclaw-view" data-view-panel="openclaw">
+        <header class="page-heading">
+          <div class="heading-copy">
+            <h1>小龙虾状态</h1>
+            <p>实时监控 OpenClaw 容器运行状态，支持启停开关与一键重启。</p>
+          </div>
+          <div class="page-actions">
+            <button class="button" id="refresh-openclaw-button" type="button">刷新</button>
+          </div>
+        </header>
+
+        <section class="openclaw-hero" id="openclaw-card" data-state="unknown">
+          <div class="openclaw-hero-main">
+            <div class="openclaw-status-pill" id="openclaw-status-pill">
+              <span class="openclaw-dot" aria-hidden="true"></span>
+              <span id="openclaw-status-text">检测中</span>
+            </div>
+            <h2 id="openclaw-container-name">OpenClaw</h2>
+            <p class="openclaw-image" id="openclaw-image-name">正在连接 Docker 服务…</p>
+          </div>
+          <div class="openclaw-controls">
+            <label class="ios-switch-wrap" for="openclaw-power-switch">
+              <span id="openclaw-switch-label">容器运行</span>
+              <span class="ios-switch">
+                <input id="openclaw-power-switch" type="checkbox" role="switch" />
+                <span class="ios-switch-track" aria-hidden="true"></span>
+              </span>
+            </label>
+            <button class="button primary" id="openclaw-restart-button" type="button">重启小龙虾</button>
+          </div>
+        </section>
+
+        <p class="openclaw-error" id="openclaw-error" role="alert" hidden></p>
+
+        <section class="openclaw-metrics" aria-label="小龙虾运行指标">
+          <article class="metric-card">
+            <span>健康状态</span>
+            <strong id="openclaw-health-value">--</strong>
+          </article>
+          <article class="metric-card">
+            <span>运行时长</span>
+            <strong id="openclaw-uptime-value">--</strong>
+          </article>
+          <article class="metric-card">
+            <span>CPU 占用</span>
+            <strong id="openclaw-cpu-value">--</strong>
+          </article>
+          <article class="metric-card">
+            <span>内存占用</span>
+            <strong id="openclaw-memory-value">--</strong>
+          </article>
+        </section>
+
+        <p class="openclaw-footnote" id="openclaw-updated-at">每 5 秒自动刷新状态</p>
+      </section>
     </main>
 
     <aside class="selection-bar" id="selection-bar" aria-live="polite" hidden>
@@ -239,9 +296,9 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 6.5V3.75M4.5 3.75h2.75M4.5 3.75l2.4 2.4A8 8 0 1 1 4 12"/><path d="M12 7.5V12l3 2"/></svg>
         <span>最近</span>
       </button>
-      <button type="button" data-view="users" data-admin-only hidden>
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
-        <span>权限</span>
+      <button type="button" id="mobile-more-button" aria-haspopup="dialog">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5.5" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="18.5" cy="12" r="1.5" fill="currentColor" stroke="none"/></svg>
+        <span>更多</span>
       </button>
     </nav>
   </div>
@@ -389,6 +446,10 @@
         </div>
         <small class="field-hint">支持手动输入新目录路径，保存时如不存在将自动创建。</small>
       </div>
+      <label class="checkbox-field" id="user-openclaw-field">
+        <input id="user-openclaw-checkbox" type="checkbox" />
+        <span>允许查看并控制小龙虾容器（启停 / 重启）</span>
+      </label>
       <label class="checkbox-field" id="user-disabled-field">
         <input id="user-disabled-checkbox" type="checkbox" />
         <span>禁用此账号（禁用后无法登录）</span>
@@ -417,6 +478,63 @@
       <button class="button" type="button" data-close-dialog="delete-user-dialog">取消</button>
       <button class="button danger" id="confirm-delete-user-button" type="button">确认删除</button>
     </footer>
+  </dialog>
+
+  <dialog class="dialog more-sheet" id="more-sheet-dialog" aria-label="更多菜单">
+    <div class="more-sheet-handle" aria-hidden="true"></div>
+    <header class="dialog-header more-sheet-header">
+      <div class="more-user-card">
+        <span class="more-user-avatar" id="more-user-avatar" aria-hidden="true">A</span>
+        <div class="more-user-meta">
+          <strong id="more-user-name">admin</strong>
+          <span id="more-user-role">管理员 · /</span>
+        </div>
+      </div>
+      <button class="icon-button" type="button" data-close-dialog="more-sheet-dialog" aria-label="关闭">×</button>
+    </header>
+    <div class="more-sheet-body">
+      <div class="more-menu-group">
+        <button class="more-menu-item" id="more-openclaw-button" type="button" data-openclaw-only hidden>
+          <span class="more-menu-icon accent" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="14" rx="3"/><path d="M8 20h8M12 18v2"/><path d="M7.5 11.5h2.5l1.5-3 2 6 1.5-3h1.5"/></svg>
+          </span>
+          <span class="more-menu-copy">
+            <strong>小龙虾状态</strong>
+            <small id="more-openclaw-summary">查看运行状态与重启</small>
+          </span>
+          <span class="more-status-dot" id="more-openclaw-dot" hidden></span>
+        </button>
+        <button class="more-menu-item" id="more-users-button" type="button" data-admin-only hidden>
+          <span class="more-menu-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+          </span>
+          <span class="more-menu-copy">
+            <strong>权限管理</strong>
+            <small>管理登录用户与独立根目录</small>
+          </span>
+        </button>
+        <button class="more-menu-item" id="more-theme-button" type="button">
+          <span class="more-menu-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18V3Z" fill="currentColor" stroke="none"/></svg>
+          </span>
+          <span class="more-menu-copy">
+            <strong>外观主题</strong>
+            <small id="more-theme-label">切换浅色 / 深色模式</small>
+          </span>
+        </button>
+      </div>
+      <div class="more-menu-group">
+        <button class="more-menu-item danger" id="more-logout-button" type="button">
+          <span class="more-menu-icon danger" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5M21 12H9"/></svg>
+          </span>
+          <span class="more-menu-copy">
+            <strong>退出登录</strong>
+            <small>切换其他账号或锁定当前设备</small>
+          </span>
+        </button>
+      </div>
+    </div>
   </dialog>
 
   <aside class="toast" id="toast" role="status" aria-live="polite">
