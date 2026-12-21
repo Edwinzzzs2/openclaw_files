@@ -392,7 +392,7 @@ async function handleLogin(event) {
   const submitButton = elements.loginForm.querySelector('button[type="submit"]');
   submitButton.disabled = true;
   try {
-    const username = elements.usernameInput.value.trim() || "admin";
+    const username = elements.usernameInput.value.trim();
     const result = await login(username, elements.passwordInput.value);
     elements.passwordInput.value = "";
     await enterApplication(
@@ -578,13 +578,9 @@ function showLogin(message = "") {
   elements.appShell.hidden = true;
   elements.loginScreen.hidden = false;
   elements.loginError.textContent = message;
-  queueMicrotask(() => {
-    if (elements.usernameInput.value.trim()) {
-      elements.passwordInput.focus();
-    } else {
-      elements.usernameInput.focus();
-    }
-  });
+  elements.usernameInput.value = "";
+  elements.passwordInput.value = "";
+  queueMicrotask(() => elements.usernameInput.focus());
 }
 
 function switchView(view, updateHash = true) {
