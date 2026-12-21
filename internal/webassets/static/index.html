@@ -480,6 +480,24 @@
     </footer>
   </dialog>
 
+  <dialog class="dialog small-dialog delete-dialog" id="openclaw-confirm-dialog">
+    <header class="dialog-header">
+      <div>
+        <strong id="openclaw-confirm-title">确认操作</strong>
+        <span id="openclaw-confirm-subtitle">请确认是否继续执行此操作</span>
+      </div>
+      <button class="icon-button" type="button" data-close-dialog="openclaw-confirm-dialog" aria-label="关闭">×</button>
+    </header>
+    <div class="delete-dialog-body">
+      <p id="openclaw-confirm-summary"></p>
+      <p class="delete-warning" id="openclaw-confirm-warning"></p>
+    </div>
+    <footer class="dialog-footer delete-dialog-footer">
+      <button class="button" type="button" data-close-dialog="openclaw-confirm-dialog">取消</button>
+      <button class="button primary" id="openclaw-confirm-button" type="button">确认</button>
+    </footer>
+  </dialog>
+
   <dialog class="dialog more-sheet" id="more-sheet-dialog" aria-label="更多菜单">
     <div class="more-sheet-handle" aria-hidden="true"></div>
     <header class="dialog-header more-sheet-header">

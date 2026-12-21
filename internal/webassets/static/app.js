@@ -36,6 +36,7 @@ const state = {
   openclawEnabled: false,
   openclawStatus: null,
   openclawBusy: false,
+  pendingOpenClawAction: "",
   users: [],
   editingUser: null,
   deletingUsername: "",
@@ -150,6 +151,12 @@ const elements = {
   openclawMemoryLabel: document.querySelector("#openclaw-memory-label"),
   openclawMemoryValue: document.querySelector("#openclaw-memory-value"),
   openclawUpdatedAt: document.querySelector("#openclaw-updated-at"),
+  openclawConfirmDialog: document.querySelector("#openclaw-confirm-dialog"),
+  openclawConfirmTitle: document.querySelector("#openclaw-confirm-title"),
+  openclawConfirmSubtitle: document.querySelector("#openclaw-confirm-subtitle"),
+  openclawConfirmSummary: document.querySelector("#openclaw-confirm-summary"),
+  openclawConfirmWarning: document.querySelector("#openclaw-confirm-warning"),
+  openclawConfirmButton: document.querySelector("#openclaw-confirm-button"),
   previewDialog: document.querySelector("#preview-dialog"),
   previewTitle: document.querySelector("#preview-title"),
   previewMeta: document.querySelector("#preview-meta"),
@@ -258,6 +265,7 @@ function bindEvents() {
   elements.refreshOpenClawButton.addEventListener("click", () => refreshOpenClawStatus(false));
   elements.openclawPowerSwitch.addEventListener("change", handleOpenClawSwitch);
   elements.openclawRestartButton.addEventListener("click", handleOpenClawRestart);
+  elements.openclawConfirmButton.addEventListener("click", confirmOpenClawAction);
   elements.chooseTargetButton.addEventListener("click", openFolderPicker);
   elements.filePicker.addEventListener("change", () => {
     addSelectedFiles(elements.filePicker.files);
@@ -2363,16 +2371,70 @@ function renderOpenClawStatus(status) {
   }
 }
 
-async function handleOpenClawSwitch() {
+function handleOpenClawSwitch() {
   if (state.openclawBusy) return;
   const targetRunning = elements.openclawPowerSwitch.checked;
-  const action = targetRunning ? "start" : "stop";
-  await executeOpenClawAction(action, targetRunning ? "正在启动小龙虾" : "正在停止小龙虾");
+  // Revert toggle visually until the user explicitly confirms.
+  elements.openclawPowerSwitch.checked = !targetRunning;
+  openOpenClawConfirmDialog(targetRunning ? "start" : "stop");
 }
 
-async function handleOpenClawRestart() {
+function handleOpenClawRestart() {
   if (state.openclawBusy) return;
-  await executeOpenClawAction("restart", "正在重启小龙虾");
+  openOpenClawConfirmDialog("restart");
+}
+
+function openOpenClawConfirmDialog(action) {
+  const containerName = state.openclawStatus?.container || "OpenClaw";
+  state.pendingOpenClawAction = action;
+  const config = {
+    start: {
+      title: "启动小龙虾容器",
+      subtitle: "即将启动后台容器服务",
+      summary: `确认要启动容器“${containerName}”吗？`,
+      warning: "启动后容器会自动拉起 OpenClaw 服务。",
+      buttonText: "确认启动",
+      danger: false,
+    },
+    stop: {
+      title: "停止小龙虾容器",
+      subtitle: "高风险操作，请防止误触",
+      summary: `确认要停止容器“${containerName}”吗？`,
+      warning: "停止后小龙虾服务将暂时离线，直到手动重新开启。",
+      buttonText: "确认停止",
+      danger: true,
+    },
+    restart: {
+      title: "重启小龙虾容器",
+      subtitle: "重启期间服务将短暂中断",
+      summary: `确认要重启容器“${containerName}”吗？`,
+      warning: "正在进行的会话或任务可能会短暂断开，约数秒后自动恢复。",
+      buttonText: "确认重启",
+      danger: false,
+    },
+  }[action];
+  if (!config) return;
+  elements.openclawConfirmTitle.textContent = config.title;
+  elements.openclawConfirmSubtitle.textContent = config.subtitle;
+  elements.openclawConfirmSummary.textContent = config.summary;
+  elements.openclawConfirmWarning.textContent = config.warning;
+  elements.openclawConfirmButton.textContent = config.buttonText;
+  elements.openclawConfirmButton.classList.toggle("danger", config.danger);
+  elements.openclawConfirmButton.classList.toggle("primary", !config.danger);
+  elements.openclawConfirmDialog.showModal();
+}
+
+async function confirmOpenClawAction() {
+  const action = state.pendingOpenClawAction;
+  state.pendingOpenClawAction = "";
+  elements.openclawConfirmDialog.close();
+  if (!action || state.openclawBusy) return;
+  const label = action === "restart"
+    ? "正在重启小龙虾"
+    : action === "start"
+      ? "正在启动小龙虾"
+      : "正在停止小龙虾";
+  await executeOpenClawAction(action, label);
 }
 
 async function executeOpenClawAction(action, progressLabel) {
