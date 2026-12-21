@@ -365,11 +365,21 @@ func (s *Server) authorizeTransferRequest(r *http.Request) (authPrincipal, bool)
 	}
 	if strings.HasPrefix(r.URL.Path, "/api/uploads/") &&
 		(r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodPatch) {
-		id := strings.TrimPrefix(r.URL.Path, "/api/uploads/")
+		rest := strings.TrimPrefix(r.URL.Path, "/api/uploads/")
+		isWS := false
+		id := rest
+		if strings.HasSuffix(rest, "/ws") && r.Method == http.MethodGet {
+			id = strings.TrimSuffix(rest, "/ws")
+			isWS = true
+		}
 		if !validUploadID(id) {
 			return authPrincipal{}, false
 		}
-		claims, ok := s.transfer.verifyToken(r.Header.Get("X-ClawFiles-Transfer-Token"), "upload", id)
+		token := r.Header.Get("X-ClawFiles-Transfer-Token")
+		if token == "" && isWS {
+			token = r.URL.Query().Get("transfer_token")
+		}
+		claims, ok := s.transfer.verifyToken(token, "upload", id)
 		if !ok {
 			return authPrincipal{}, false
 		}

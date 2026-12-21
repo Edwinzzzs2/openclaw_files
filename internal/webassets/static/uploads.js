@@ -16,6 +16,12 @@ const STABLE_CHUNK_CONCURRENCY = 2;
 const LAN_DESKTOP_CHUNK_SIZE = 8 * 1024 * 1024;
 const LAN_IOS_CHUNK_SIZE = 4 * 1024 * 1024;
 const WAN_CHUNK_SIZE = 2 * 1024 * 1024;
+const WS_LAN_DESKTOP_CHUNK_SIZE = 4 * 1024 * 1024;
+const WS_LAN_IOS_CHUNK_SIZE = 2 * 1024 * 1024;
+const WS_WAN_CHUNK_SIZE = 1 * 1024 * 1024;
+const WS_STUN_CONCURRENCY = 6;
+const WS_CONNECT_TIMEOUT = 4000;
+const WS_MAX_PIPELINE_PER_SOCKET = 2;
 const TARGET_CHUNK_SIZE = IOS_DEVICE ? LAN_IOS_CHUNK_SIZE : LAN_DESKTOP_CHUNK_SIZE;
 const MIN_CHUNK_SIZE = 256 * 1024;
 const LAN_PROBE_TIMEOUT = 1500;
@@ -72,6 +78,7 @@ export class UploadQueue extends EventTarget {
         pauseReason: "",
         result: null,
         abortControllers: new Set(),
+        sockets: new Set(),
       };
       this.items.unshift(item);
     }
@@ -84,6 +91,16 @@ export class UploadQueue extends EventTarget {
       controller.abort();
     }
     item.abortControllers.clear();
+    if (item.sockets) {
+      for (const ws of item.sockets) {
+        try {
+          ws.close();
+        } catch {
+          // Ignore close errors.
+        }
+      }
+      item.sockets.clear();
+    }
     item.inflightMap.clear();
     item.inflightBytes = 0;
   }
@@ -220,6 +237,25 @@ export class UploadQueue extends EventTarget {
     if (status.completed) {
       this.finish(item, status.file);
       return;
+    }
+
+    if (typeof WebSocket === "function" && item.file.size > 0) {
+      const wsOutcome = await this.runWebSocketPipeline(item, status, serverMaxChunk);
+      if (wsOutcome.completedFile) {
+        this.finish(item, wsOutcome.completedFile);
+        return;
+      }
+      if (item.status === "paused" || item.status === "cancelled") {
+        return;
+      }
+      if (wsOutcome.latestStatus) {
+        status = wsOutcome.latestStatus;
+        item.offset = status.uploadedBytes ?? status.offset ?? item.offset;
+        if (status.completed) {
+          this.finish(item, status.file);
+          return;
+        }
+      }
     }
 
     const pendingChunks = buildMissingChunks(
@@ -359,6 +395,312 @@ export class UploadQueue extends EventTarget {
     item.transferToken = status.transferToken || "";
     localStorage.setItem(this.storageKey(item), status.id);
     return status;
+  }
+
+  wsUploadURL(item, workerIndex = 0) {
+    const endpoint = this.endpointForWorker(item, workerIndex);
+    const baseOrigin = endpoint || window.location.origin;
+    const wsOrigin = baseOrigin.replace(/^http:\/\//i, "ws://").replace(/^https:\/\//i, "wss://");
+    const path = `/api/uploads/${encodeURIComponent(item.remoteID)}/ws`;
+    if (endpoint && item.transferToken) {
+      return `${wsOrigin}${path}?transfer_token=${encodeURIComponent(item.transferToken)}`;
+    }
+    return `${wsOrigin}${path}`;
+  }
+
+  openUploadSocket(item, url) {
+    return new Promise((resolve) => {
+      let settled = false;
+      let ws;
+      try {
+        ws = new WebSocket(url);
+        ws.binaryType = "arraybuffer";
+      } catch {
+        resolve(null);
+        return;
+      }
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        try {
+          ws.close();
+        } catch {
+          // Ignore.
+        }
+        resolve(null);
+      }, WS_CONNECT_TIMEOUT);
+
+      ws.addEventListener("open", () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        if (item.status !== "uploading" && item.status !== "retrying") {
+          try {
+            ws.close();
+          } catch {
+            // Ignore.
+          }
+          resolve(null);
+          return;
+        }
+        item.sockets.add(ws);
+        resolve(ws);
+      }, { once: true });
+
+      ws.addEventListener("error", () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(null);
+      }, { once: true });
+
+      ws.addEventListener("close", () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(null);
+      }, { once: true });
+    });
+  }
+
+  async runWebSocketPipeline(item, status, serverMaxChunk) {
+    const preferredWSChunk = item.route === "lan"
+      ? (IOS_DEVICE ? WS_LAN_IOS_CHUNK_SIZE : WS_LAN_DESKTOP_CHUNK_SIZE)
+      : WS_WAN_CHUNK_SIZE;
+    const wsChunkSize = Math.max(
+      MIN_CHUNK_SIZE,
+      Math.min(serverMaxChunk, preferredWSChunk),
+    );
+    const queue = buildMissingChunks(
+      item.file.size,
+      status.ranges,
+      status.offset || 0,
+      wsChunkSize,
+    );
+    if (queue.length === 0) {
+      return { completedFile: null };
+    }
+
+    const desiredSockets = item.route === "lan"
+      ? LAN_CHUNK_CONCURRENCY
+      : item.route === "stun"
+        ? WS_STUN_CONCURRENCY
+        : 3;
+    const socketCount = Math.min(desiredSockets, queue.length);
+
+    const connected = (await Promise.all(
+      Array.from({ length: socketCount }, (_, idx) =>
+        this.openUploadSocket(item, this.wsUploadURL(item, idx)),
+      ),
+    )).filter(Boolean);
+
+    if (connected.length === 0) {
+      return { completedFile: null };
+    }
+
+    let completedFile = null;
+    let activeWorkers = connected.length;
+    const wakeWaiters = new Set();
+    const wakeAll = () => {
+      for (const resolve of wakeWaiters) resolve();
+      wakeWaiters.clear();
+    };
+    const waitForEvent = (ms = 100) => new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        wakeWaiters.delete(done);
+        resolve();
+      }, ms);
+      const done = () => {
+        clearTimeout(timer);
+        wakeWaiters.delete(done);
+        resolve();
+      };
+      wakeWaiters.add(done);
+    });
+
+    const runSocketWorker = async (ws) => {
+      const unacked = new Map(); // offset -> { part, length, partKey, reported }
+      let closed = false;
+
+      const syncBufferedProgress = () => {
+        if (unacked.size === 0) return;
+        let totalQueued = 0;
+        for (const entry of unacked.values()) {
+          totalQueued += entry.length;
+        }
+        const buffered = Math.max(0, ws.bufferedAmount || 0);
+        let drained = Math.max(0, totalQueued - buffered);
+        let anyDelta = false;
+        for (const entry of unacked.values()) {
+          const entryDrained = Math.min(entry.length, drained);
+          drained -= entryDrained;
+          if (entryDrained > entry.reported) {
+            const delta = entryDrained - entry.reported;
+            entry.reported = entryDrained;
+            item.inflightMap.set(entry.partKey, entryDrained);
+            this.recordTransferBytes(item, delta);
+            anyDelta = true;
+          }
+        }
+        if (anyDelta) {
+          this.recalculateInflight(item);
+          this.notifyProgress();
+        }
+      };
+
+      const drainTimer = setInterval(syncBufferedProgress, 100);
+
+      ws.addEventListener("message", (event) => {
+        let ack;
+        try {
+          ack = JSON.parse(String(event.data || ""));
+        } catch {
+          return;
+        }
+        if (ack.type === "error") {
+          closed = true;
+          try {
+            ws.close();
+          } catch {
+            // Ignore.
+          }
+          wakeAll();
+          return;
+        }
+        if (ack.type !== "ack") return;
+        const entry = unacked.get(ack.ackOffset);
+        if (entry) {
+          unacked.delete(ack.ackOffset);
+          item.inflightMap.delete(entry.partKey);
+          const remainingDelta = entry.length - entry.reported;
+          if (remainingDelta > 0) {
+            this.recordTransferBytes(item, remainingDelta);
+          }
+          this.recalculateInflight(item);
+        }
+        const confirmed = ack.uploadedBytes ?? ack.offset ?? 0;
+        if (confirmed > item.offset) {
+          item.offset = Math.min(item.file.size, confirmed);
+        }
+        if (ack.completed && ack.file) {
+          completedFile = ack.file;
+        }
+        this.notifyProgress();
+        wakeAll();
+      });
+
+      const onDisconnect = () => {
+        closed = true;
+        wakeAll();
+      };
+      ws.addEventListener("close", onDisconnect, { once: true });
+      ws.addEventListener("error", onDisconnect, { once: true });
+
+      try {
+        while (!closed && !completedFile) {
+          if (item.status !== "uploading" && item.status !== "retrying") break;
+
+          syncBufferedProgress();
+
+          if (
+            queue.length > 0 &&
+            unacked.size < WS_MAX_PIPELINE_PER_SOCKET &&
+            ws.bufferedAmount <= wsChunkSize
+          ) {
+            const part = queue.shift();
+            const partLength = part.end - part.start;
+            const partKey = `${part.start}:${part.end}`;
+            let rawBuffer;
+            try {
+              rawBuffer = await item.file.slice(part.start, part.end).arrayBuffer();
+            } catch {
+              queue.unshift(part);
+              closed = true;
+              break;
+            }
+            if (closed || completedFile || ws.readyState !== WebSocket.OPEN || (item.status !== "uploading" && item.status !== "retrying")) {
+              queue.unshift(part);
+              break;
+            }
+            const packet = new Uint8Array(16 + partLength);
+            const view = new DataView(packet.buffer);
+            view.setBigUint64(0, BigInt(part.start), false);
+            view.setBigUint64(8, BigInt(partLength), false);
+            packet.set(new Uint8Array(rawBuffer), 16);
+
+            unacked.set(part.start, {
+              part,
+              length: partLength,
+              partKey,
+              reported: 0,
+            });
+            item.inflightMap.set(partKey, 0);
+            try {
+              ws.send(packet);
+            } catch {
+              unacked.delete(part.start);
+              item.inflightMap.delete(partKey);
+              queue.unshift(part);
+              closed = true;
+              break;
+            }
+            continue;
+          }
+
+          if (queue.length === 0 && unacked.size === 0) {
+            // Wait briefly in case a sibling socket disconnects and returns unacked parts to queue.
+            if (activeWorkers <= 1) break;
+            await waitForEvent(120);
+            if (queue.length === 0 && unacked.size === 0 && activeWorkers <= 1) break;
+            continue;
+          }
+
+          await waitForEvent(80);
+        }
+      } finally {
+        clearInterval(drainTimer);
+        item.sockets.delete(ws);
+        try {
+          if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
+            ws.close();
+          }
+        } catch {
+          // Ignore.
+        }
+        if (!completedFile && unacked.size > 0) {
+          const requeue = [];
+          for (const entry of unacked.values()) {
+            item.inflightMap.delete(entry.partKey);
+            requeue.push(entry.part);
+          }
+          unacked.clear();
+          this.recalculateInflight(item);
+          if (item.status === "uploading" || item.status === "retrying") {
+            queue.unshift(...requeue);
+          }
+        }
+        activeWorkers--;
+        wakeAll();
+      }
+    };
+
+    await Promise.all(connected.map((ws) => runSocketWorker(ws)));
+
+    if (completedFile) {
+      return { completedFile };
+    }
+    if (item.status === "paused" || item.status === "cancelled") {
+      return { completedFile: null };
+    }
+    try {
+      const latestStatus = await getUpload(item.remoteID);
+      return {
+        completedFile: latestStatus.completed ? latestStatus.file : null,
+        latestStatus,
+      };
+    } catch {
+      return { completedFile: null };
+    }
   }
 
   concurrencyForItem(item) {

@@ -154,6 +154,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("HEAD /api/uploads/{id}", s.handleGetUpload)
 	mux.HandleFunc("PATCH /api/uploads/{id}", s.handlePatchUpload)
 	mux.HandleFunc("DELETE /api/uploads/{id}", s.handleDeleteUpload)
+	mux.HandleFunc("GET /api/uploads/{id}/ws", s.handleUploadWebSocket)
 	mux.HandleFunc("GET /transfer/content", s.handleContent)
 	mux.HandleFunc("HEAD /transfer/content", s.handleContent)
 	mux.HandleFunc("GET /selection/archive/{id}", s.handleDownloadSelectionArchive)
@@ -238,13 +239,19 @@ func requireApplicationRequestHeader(next http.Handler) http.Handler {
 func (s *Server) securityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		connectSource := "'self'"
+		if r.Host != "" {
+			connectSource += " ws://" + r.Host + " wss://" + r.Host
+		}
 		if s.config.LANTransferOrigin != "" {
 			connectSource += " " + s.config.LANTransferOrigin
+			if wsLAN := toWebSocketOrigin(s.config.LANTransferOrigin); wsLAN != "" {
+				connectSource += " " + wsLAN
+			}
 		}
 		if s.transfer.enabled() {
-			connectSource += " https://" + s.config.STUNTransferDomain + ":*"
+			connectSource += " https://" + s.config.STUNTransferDomain + ":* wss://" + s.config.STUNTransferDomain + ":*"
 			for _, shardDomain := range s.transfer.shardDomains() {
-				connectSource += " https://" + shardDomain + ":*"
+				connectSource += " https://" + shardDomain + ":* wss://" + shardDomain + ":*"
 			}
 		}
 		w.Header().Set("Content-Security-Policy",
@@ -259,6 +266,16 @@ func (s *Server) securityHeaders(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+func toWebSocketOrigin(origin string) string {
+	if strings.HasPrefix(origin, "https://") {
+		return "wss://" + strings.TrimPrefix(origin, "https://")
+	}
+	if strings.HasPrefix(origin, "http://") {
+		return "ws://" + strings.TrimPrefix(origin, "http://")
+	}
+	return ""
 }
 
 func recoverPanics(next http.Handler) http.Handler {
