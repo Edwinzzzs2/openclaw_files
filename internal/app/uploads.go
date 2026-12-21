@@ -25,13 +25,18 @@ const (
 )
 
 type uploadBodyDeadlineReader struct {
-	body       io.Reader
-	controller *http.ResponseController
-	timeout    time.Duration
+	body        io.Reader
+	controller  *http.ResponseController
+	timeout     time.Duration
+	lastRefresh time.Time
 }
 
 func (r *uploadBodyDeadlineReader) Read(buffer []byte) (int, error) {
-	_ = r.controller.SetReadDeadline(time.Now().Add(r.timeout))
+	now := time.Now()
+	if now.Sub(r.lastRefresh) >= time.Second {
+		_ = r.controller.SetReadDeadline(now.Add(r.timeout))
+		r.lastRefresh = now
+	}
 	return r.body.Read(buffer)
 }
 

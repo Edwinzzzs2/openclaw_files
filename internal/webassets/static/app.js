@@ -226,6 +226,9 @@ const elements = {
   downloadProgressFill: document.querySelector("#download-progress-fill"),
   downloadDirectButton: document.querySelector("#download-direct-button"),
   downloadSaveButton: document.querySelector("#download-save-button"),
+  pwaUpdateBanner: document.querySelector("#pwa-update-banner"),
+  pwaUpdateApply: document.querySelector("#pwa-update-apply"),
+  pwaUpdateDismiss: document.querySelector("#pwa-update-dismiss"),
   toast: document.querySelector("#toast"),
   toastTitle: document.querySelector("#toast-title"),
   toastMessage: document.querySelector("#toast-message"),
@@ -235,6 +238,12 @@ let toastTimer;
 let openclawPollTimer = 0;
 let transferRouteCheckID = 0;
 let lastTransferRouteCheck = 0;
+let swRegistration = null;
+let waitingServiceWorker = null;
+let initialAppVersion = "";
+let lastVersionCheckAt = 0;
+let pwaUpdateDismissed = false;
+let pwaReloading = false;
 
 initialize();
 
@@ -261,6 +270,11 @@ async function initialize() {
 }
 
 function bindEvents() {
+  elements.pwaUpdateApply?.addEventListener("click", applyPWAUpdate);
+  elements.pwaUpdateDismiss?.addEventListener("click", () => {
+    pwaUpdateDismissed = true;
+    elements.pwaUpdateBanner.hidden = true;
+  });
   elements.loginForm.addEventListener("submit", handleLogin);
   elements.logoutButton.addEventListener("click", handleLogout);
   elements.themeButton.addEventListener("click", toggleTheme);
@@ -2966,15 +2980,123 @@ function formatUptime(startedAt) {
 }
 
 function registerServiceWorker() {
+  void checkForAppUpdate(true);
+  window.addEventListener("focus", () => void checkForAppUpdate(false));
+  window.addEventListener("pageshow", () => void checkForAppUpdate(false));
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") {
+      void checkForAppUpdate(false);
+    }
+  });
+  window.setInterval(() => {
+    if (document.visibilityState === "visible") {
+      void checkForAppUpdate(false);
+    }
+  }, 60_000);
+
   if (!("serviceWorker" in navigator)) return;
   const hadController = Boolean(navigator.serviceWorker.controller);
-  let reloaded = false;
   navigator.serviceWorker.addEventListener("controllerchange", () => {
-    if (!hadController || reloaded) return;
-    reloaded = true;
+    if (!hadController || pwaReloading) return;
+    pwaReloading = true;
     location.reload();
   });
-  navigator.serviceWorker.register("/sw.js").catch(() => {
-    // The web app still works when service workers are unavailable.
-  });
+
+  navigator.serviceWorker.register("/sw.js", { updateViaCache: "none" })
+    .then((registration) => {
+      swRegistration = registration;
+      if (registration.waiting && navigator.serviceWorker.controller) {
+        waitingServiceWorker = registration.waiting;
+        showPWAUpdateBanner();
+      }
+      registration.addEventListener("updatefound", () => {
+        const installing = registration.installing;
+        if (!installing) return;
+        installing.addEventListener("statechange", () => {
+          if (installing.state === "installed" && navigator.serviceWorker.controller) {
+            waitingServiceWorker = registration.waiting || installing;
+            showPWAUpdateBanner();
+          }
+        });
+      });
+    })
+    .catch(() => {
+      // The web app still works when service workers are unavailable.
+    });
+}
+
+async function checkForAppUpdate(force = false) {
+  const now = Date.now();
+  if (!force && now - lastVersionCheckAt < 15_000) return;
+  lastVersionCheckAt = now;
+
+  if (swRegistration) {
+    swRegistration.update().catch(() => {});
+    if (swRegistration.waiting && navigator.serviceWorker.controller) {
+      waitingServiceWorker = swRegistration.waiting;
+      showPWAUpdateBanner();
+    }
+  }
+
+  try {
+    const response = await fetch("/api/health", {
+      method: "GET",
+      credentials: "same-origin",
+      cache: "no-store",
+    });
+    if (!response.ok) return;
+    const payload = await response.json();
+    const version = String(payload?.version || "");
+    if (!version) return;
+    if (!initialAppVersion) {
+      initialAppVersion = version;
+      return;
+    }
+    if (version !== initialAppVersion) {
+      showPWAUpdateBanner();
+    }
+  } catch {
+    // Ignore transient offline errors.
+  }
+}
+
+function showPWAUpdateBanner() {
+  if (pwaUpdateDismissed || !elements.pwaUpdateBanner) return;
+  elements.pwaUpdateBanner.hidden = false;
+}
+
+async function applyPWAUpdate() {
+  if (pwaReloading) return;
+  elements.pwaUpdateApply.disabled = true;
+  elements.pwaUpdateApply.textContent = "正在更新…";
+  try {
+    if (swRegistration) {
+      await swRegistration.update().catch(() => {});
+      if (swRegistration.waiting) {
+        waitingServiceWorker = swRegistration.waiting;
+      }
+    }
+    if (waitingServiceWorker) {
+      waitingServiceWorker.postMessage({ type: "SKIP_WAITING" });
+      window.setTimeout(() => {
+        if (!pwaReloading) {
+          pwaReloading = true;
+          location.reload();
+        }
+      }, 1500);
+      return;
+    }
+    if ("caches" in window) {
+      const keys = await caches.keys();
+      await Promise.all(
+        keys
+          .filter((key) => key.startsWith("clawfiles-shell-"))
+          .map((key) => caches.delete(key)),
+      );
+    }
+  } catch {
+    // Fall through to reload.
+  }
+  pwaReloading = true;
+  location.reload();
 }

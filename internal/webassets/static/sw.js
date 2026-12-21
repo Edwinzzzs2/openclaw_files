@@ -1,4 +1,4 @@
-const CACHE_NAME = "clawfiles-shell-v36";
+const CACHE_NAME = "clawfiles-shell-v38";
 const LAN_CONNECT_TIMEOUT = 2500;
 const STUN_CONNECT_TIMEOUT = 7000;
 const APP_SHELL = [
@@ -17,10 +17,24 @@ const APP_SHELL = [
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME)
-      .then((cache) => cache.addAll(APP_SHELL))
-      .then(() => self.skipWaiting()),
+    caches.open(CACHE_NAME).then((cache) =>
+      Promise.all(
+        APP_SHELL.map((url) =>
+          fetch(new Request(url, { cache: "reload" }))
+            .then((response) => {
+              if (response.ok) return cache.put(url, response);
+            })
+            .catch(() => null),
+        ),
+      ),
+    ),
   );
+});
+
+self.addEventListener("message", (event) => {
+  if (event.data?.type === "SKIP_WAITING") {
+    self.skipWaiting();
+  }
 });
 
 self.addEventListener("activate", (event) => {
