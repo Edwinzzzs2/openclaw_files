@@ -22,6 +22,7 @@ type Server struct {
 	uploads        *uploadManager
 	transfer       *transferManager
 	openclaw       *openClawController
+	tokenUsage     *tokenUsageService
 	archiveTickets *archiveTicketStore
 	handler        http.Handler
 }
@@ -43,13 +44,15 @@ func NewServer(config Config) (http.Handler, error) {
 	}
 	recent := newRecentStore(metadataDirectory, paths, config.MaxPreviewSize)
 	openclaw := newOpenClawController(config.OpenClawContainer, config.DockerSocketPath, config.HostMetricsURL)
+	tokenUsage := newTokenUsageService(config.StorageRoot)
 	server := &Server{
 		config:         config,
 		paths:          paths,
 		users:          users,
-		auth:           newAuthenticator(config.Password, config.CookieSecure, openclaw.enabled(), users),
+		auth:           newAuthenticator(config.Password, config.CookieSecure, openclaw.enabled(), tokenUsage, users),
 		recent:         recent,
 		openclaw:       openclaw,
+		tokenUsage:     tokenUsage,
 		archiveTickets: newArchiveTicketStore(),
 	}
 	transfer, err := newTransferManager(metadataDirectory, config)
@@ -90,6 +93,9 @@ func (s *Server) routes() http.Handler {
 			if principal.canManageOpenClaw() {
 				payload["openclawEnabled"] = s.openclaw.enabled()
 			}
+			if principal.isAdmin() || len(s.tokenUsage.allowedProviders(principal)) > 0 {
+				payload["tokenUsageEnabled"] = true
+			}
 		}
 		writeJSON(w, http.StatusOK, payload)
 	})
@@ -117,6 +123,8 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("DELETE /api/admin/users/{username}", s.handleDeleteUser)
 	mux.HandleFunc("GET /api/admin/openclaw/status", s.handleOpenClawStatus)
 	mux.HandleFunc("POST /api/admin/openclaw/action", s.handleOpenClawAction)
+	mux.HandleFunc("GET /api/admin/token-providers", s.handleListTokenProviders)
+	mux.HandleFunc("GET /api/token-usage", s.handleTokenUsage)
 
 	mux.HandleFunc("GET /api/files", s.handleListFiles)
 	mux.HandleFunc("POST /api/selection/delete", s.handleDeleteSelection)

@@ -8,10 +8,12 @@ import {
   downloadURL,
   extractSelection,
   listFiles,
+  listTokenProviders,
   listUsers,
   loadOpenClawStatus,
   loadRecent,
   loadStructuredPreview,
+  loadTokenUsage,
   loadTransferStatus,
   login,
   logout,
@@ -34,9 +36,15 @@ const IOS_NATIVE_SAVE_LIMIT = 64 * 1024 * 1024;
 const state = {
   user: null,
   openclawEnabled: false,
+  tokenUsageEnabled: false,
+  openclawSubTab: "container",
   openclawStatus: null,
   openclawBusy: false,
   pendingOpenClawAction: "",
+  availableTokenProviders: [],
+  selectedTokenProvider: "",
+  tokenUsageData: null,
+  tokenUsageBusy: false,
   users: [],
   editingUser: null,
   deletingUsername: "",
@@ -116,6 +124,8 @@ const elements = {
   userPickRootButton: document.querySelector("#user-pick-root-button"),
   userOpenClawField: document.querySelector("#user-openclaw-field"),
   userOpenClawCheckbox: document.querySelector("#user-openclaw-checkbox"),
+  userTokenProvidersField: document.querySelector("#user-token-providers-field"),
+  userTokenProvidersList: document.querySelector("#user-token-providers-list"),
   userDisabledField: document.querySelector("#user-disabled-field"),
   userDisabledCheckbox: document.querySelector("#user-disabled-checkbox"),
   userFormError: document.querySelector("#user-form-error"),
@@ -123,6 +133,11 @@ const elements = {
   deleteUserDialog: document.querySelector("#delete-user-dialog"),
   deleteUserSummary: document.querySelector("#delete-user-summary"),
   confirmDeleteUserButton: document.querySelector("#confirm-delete-user-button"),
+  openclawViewTitle: document.querySelector("#openclaw-view-title"),
+  openclawViewSubtitle: document.querySelector("#openclaw-view-subtitle"),
+  openclawSubnav: document.querySelector("#openclaw-subnav"),
+  openclawContainerPanel: document.querySelector("#openclaw-container-panel"),
+  openclawUsagePanel: document.querySelector("#openclaw-usage-panel"),
   refreshOpenClawButton: document.querySelector("#refresh-openclaw-button"),
   openclawCard: document.querySelector("#openclaw-card"),
   openclawStatusText: document.querySelector("#openclaw-status-text"),
@@ -139,6 +154,30 @@ const elements = {
   openclawMemoryLabel: document.querySelector("#openclaw-memory-label"),
   openclawMemoryValue: document.querySelector("#openclaw-memory-value"),
   openclawUpdatedAt: document.querySelector("#openclaw-updated-at"),
+  tokenProviderTabs: document.querySelector("#token-provider-tabs"),
+  tokenUsageError: document.querySelector("#token-usage-error"),
+  tokenQuotaCard: document.querySelector("#token-quota-card"),
+  tokenStatusText: document.querySelector("#token-status-text"),
+  tokenProviderName: document.querySelector("#token-provider-name"),
+  tokenQuotaMeta: document.querySelector("#token-quota-meta"),
+  tokenQuotaBalanceLabel: document.querySelector("#token-quota-balance-label"),
+  tokenQuotaRemaining: document.querySelector("#token-quota-remaining"),
+  tokenQuotaDetail: document.querySelector("#token-quota-detail"),
+  tokenQuotaProgress: document.querySelector("#token-quota-progress"),
+  tokenQuotaFill: document.querySelector("#token-quota-fill"),
+  tokenTodayTokens: document.querySelector("#token-today-tokens"),
+  tokenTodayTokensSub: document.querySelector("#token-today-tokens-sub"),
+  tokenTodayCost: document.querySelector("#token-today-cost"),
+  tokenTodayRequests: document.querySelector("#token-today-requests"),
+  tokenTotalTokens: document.querySelector("#token-total-tokens"),
+  tokenTotalTokensSub: document.querySelector("#token-total-tokens-sub"),
+  tokenTotalCost: document.querySelector("#token-total-cost"),
+  tokenTotalRequests: document.querySelector("#token-total-requests"),
+  tokenModelCount: document.querySelector("#token-model-count"),
+  tokenModelList: document.querySelector("#token-model-list"),
+  tokenDailyCount: document.querySelector("#token-daily-count"),
+  tokenDailyList: document.querySelector("#token-daily-list"),
+  tokenUsageUpdatedAt: document.querySelector("#token-usage-updated-at"),
   openclawConfirmDialog: document.querySelector("#openclaw-confirm-dialog"),
   openclawConfirmTitle: document.querySelector("#openclaw-confirm-title"),
   openclawConfirmSubtitle: document.querySelector("#openclaw-confirm-subtitle"),
@@ -202,6 +241,7 @@ async function initialize() {
     await enterApplication(
       currentSession.user || null,
       Boolean(currentSession.openclawEnabled),
+      Boolean(currentSession.tokenUsageEnabled),
     );
   } catch (error) {
     showLogin(error?.message || "无法连接服务器");
@@ -228,7 +268,9 @@ function bindEvents() {
   elements.userRoleSelect.addEventListener("change", syncUserRoleFields);
   elements.userPickRootButton.addEventListener("click", openUserRootPicker);
   elements.confirmDeleteUserButton.addEventListener("click", confirmDeleteUser);
-  elements.refreshOpenClawButton.addEventListener("click", () => refreshOpenClawStatus(false));
+  elements.refreshOpenClawButton.addEventListener("click", handleOpenClawRefresh);
+  elements.openclawSubnav.addEventListener("click", handleOpenClawSubTabClick);
+  elements.tokenProviderTabs.addEventListener("click", handleTokenProviderClick);
   elements.openclawPowerSwitch.addEventListener("change", handleOpenClawSwitch);
   elements.openclawRestartButton.addEventListener("click", handleOpenClawRestart);
   elements.openclawConfirmButton.addEventListener("click", confirmOpenClawAction);
@@ -330,7 +372,7 @@ function bindEvents() {
       uploadQueue.pauseForBackground();
       return;
     }
-    if (state.view === "openclaw" && canControlOpenClaw()) {
+    if (state.view === "openclaw" && state.openclawSubTab === "container" && canControlOpenClaw()) {
       startOpenClawPolling();
     }
     const resumedUploads = uploadQueue.resumeAfterBackground();
@@ -364,6 +406,7 @@ async function handleLogin(event) {
     await enterApplication(
       result?.user || null,
       Boolean(result?.openclawEnabled),
+      Boolean(result?.tokenUsageEnabled),
     );
   } catch (error) {
     elements.loginError.textContent = error?.message || "登录失败";
@@ -390,24 +433,38 @@ function canControlOpenClaw() {
   return Boolean(state.openclawEnabled);
 }
 
+function canViewTokenUsage() {
+  return Boolean(state.tokenUsageEnabled);
+}
+
+function canAccessOpenClawView() {
+  return canControlOpenClaw() || canViewTokenUsage();
+}
+
 function allowedViews() {
   const views = ["files", "uploads", "recent"];
-  if (canControlOpenClaw()) views.push("openclaw");
+  if (canAccessOpenClawView()) views.push("openclaw");
   if (isAdmin()) views.push("users");
   return views;
 }
 
-function applyUserState(user, openclawEnabled = false) {
+function applyUserState(user, openclawEnabled = false, tokenUsageEnabled = false) {
   state.user = user || null;
   state.openclawEnabled = Boolean(openclawEnabled);
+  state.tokenUsageEnabled = Boolean(tokenUsageEnabled);
   const admin = isAdmin();
-  const openclaw = canControlOpenClaw();
+  const openclawHub = canAccessOpenClawView();
   document.querySelectorAll("[data-admin-only]").forEach((node) => {
     node.hidden = !admin;
   });
   document.querySelectorAll("[data-openclaw-only]").forEach((node) => {
-    node.hidden = !openclaw;
+    node.hidden = !openclawHub;
   });
+  if (state.openclawEnabled && !state.tokenUsageEnabled) {
+    state.openclawSubTab = "container";
+  } else if (!state.openclawEnabled && state.tokenUsageEnabled) {
+    state.openclawSubTab = "usage";
+  }
   if (state.user?.username) {
     elements.currentUserBadge.textContent = state.user.username;
     elements.currentUserBadge.title = state.user.serverRootPath
@@ -420,8 +477,8 @@ function applyUserState(user, openclawEnabled = false) {
   }
 }
 
-async function enterApplication(user = null, openclawEnabled = false) {
-  applyUserState(user, openclawEnabled);
+async function enterApplication(user = null, openclawEnabled = false, tokenUsageEnabled = false) {
+  applyUserState(user, openclawEnabled, tokenUsageEnabled);
   state.currentPath = "";
   state.uploadTarget = "";
   state.selectedPaths.clear();
@@ -527,11 +584,14 @@ function renderTransferStatus(route) {
 
 function showLogin(message = "") {
   stopOpenClawPolling();
-  applyUserState(null, false);
+  applyUserState(null, false, false);
   state.currentPath = "";
   state.uploadTarget = "";
   state.entries = [];
   state.users = [];
+  state.availableTokenProviders = [];
+  state.selectedTokenProvider = "";
+  state.tokenUsageData = null;
   state.openclawStatus = null;
   state.selectedPaths.clear();
   elements.appShell.hidden = true;
@@ -563,7 +623,7 @@ function switchView(view, updateHash = true) {
   if (view === "recent") refreshRecent();
   if (view === "users") refreshUsers();
   if (view === "openclaw") {
-    startOpenClawPolling();
+    syncOpenClawSubView(true);
   } else {
     stopOpenClawPolling();
   }
@@ -1149,8 +1209,12 @@ async function refreshUsers() {
   elements.usersLoading.hidden = false;
   elements.usersEmpty.hidden = true;
   try {
-    const response = await listUsers();
+    const [response, providersResponse] = await Promise.all([
+      listUsers(),
+      listTokenProviders().catch(() => ({ providers: [] })),
+    ]);
     state.users = response.users || [];
+    state.availableTokenProviders = providersResponse?.providers || [];
     renderUsers();
   } catch (error) {
     showToast("无法读取用户列表", error?.message || "请求失败");
@@ -1169,8 +1233,17 @@ function renderUsers() {
     const statusTags = [];
     if (user.builtIn) statusTags.push('<span class="role-badge subtle">系统内置</span>');
     if (isSelf) statusTags.push('<span class="role-badge accent">当前</span>');
-    if (user.role !== "admin" && user.canControlOpenClaw) {
-      statusTags.push('<span class="role-badge accent">小龙虾控制</span>');
+    if (user.role === "admin") {
+      statusTags.push('<span class="role-badge subtle">全部 Token 用量</span>');
+    } else {
+      if (user.canControlOpenClaw) {
+        statusTags.push('<span class="role-badge accent">小龙虾控制</span>');
+      }
+      if (Array.isArray(user.tokenProviders) && user.tokenProviders.length > 0) {
+        statusTags.push(
+          `<span class="role-badge accent" title="${escapeHTML(user.tokenProviders.join(", "))}">Token 用量 (${user.tokenProviders.length})</span>`,
+        );
+      }
     }
     if (user.disabled) statusTags.push('<span class="role-badge danger">已禁用</span>');
 
@@ -1212,6 +1285,27 @@ function handleUserAction(event) {
   }
 }
 
+function renderUserTokenProviderCheckboxes(selectedProviders = []) {
+  const selectedSet = new Set(Array.isArray(selectedProviders) ? selectedProviders : []);
+  const all = [...new Set([...(state.availableTokenProviders || []), ...selectedSet])];
+  if (!all.length) {
+    elements.userTokenProvidersList.innerHTML = '<span class="field-hint">未在 openclaw.json 中检测到可用的 Token 账号。</span>';
+    return;
+  }
+  elements.userTokenProvidersList.innerHTML = all.map((name) => `
+    <label class="provider-checkbox-item">
+      <input type="checkbox" value="${escapeHTML(name)}"${selectedSet.has(name) ? " checked" : ""} />
+      <span>${escapeHTML(name)}</span>
+    </label>
+  `).join("");
+}
+
+function selectedUserTokenProviders() {
+  return Array.from(
+    elements.userTokenProvidersList.querySelectorAll('input[type="checkbox"]:checked'),
+  ).map((input) => input.value);
+}
+
 function openCreateUserDialog() {
   state.editingUser = null;
   elements.userDialogTitle.textContent = "新建用户";
@@ -1225,6 +1319,7 @@ function openCreateUserDialog() {
   elements.userRoleSelect.disabled = false;
   elements.userRootInput.value = "";
   elements.userOpenClawCheckbox.checked = false;
+  renderUserTokenProviderCheckboxes([]);
   elements.userDisabledCheckbox.checked = false;
   elements.userDisabledCheckbox.disabled = false;
   elements.userFormError.textContent = "";
@@ -1247,6 +1342,7 @@ function openEditUserDialog(user) {
   elements.userRoleSelect.disabled = isSelf;
   elements.userRootInput.value = user.rootPath || "";
   elements.userOpenClawCheckbox.checked = Boolean(user.canControlOpenClaw);
+  renderUserTokenProviderCheckboxes(user.tokenProviders || []);
   elements.userDisabledCheckbox.checked = Boolean(user.disabled);
   elements.userDisabledCheckbox.disabled = isSelf;
   elements.userFormError.textContent = "";
@@ -1259,6 +1355,7 @@ function syncUserRoleFields() {
   const adminRole = elements.userRoleSelect.value === "admin";
   elements.userRootField.hidden = adminRole;
   elements.userOpenClawField.hidden = adminRole;
+  elements.userTokenProvidersField.hidden = adminRole;
   if (adminRole) {
     elements.userRootInput.value = "";
     elements.userOpenClawCheckbox.checked = true;
@@ -1283,6 +1380,7 @@ async function handleSaveUser(event) {
   const role = elements.userRoleSelect.value;
   const rootPath = role === "admin" ? "" : elements.userRootInput.value.trim();
   const canControlOpenClaw = role === "admin" ? true : elements.userOpenClawCheckbox.checked;
+  const tokenProviders = role === "admin" ? [] : selectedUserTokenProviders();
   const disabled = elements.userDisabledCheckbox.checked;
 
   elements.userSubmitButton.disabled = true;
@@ -1293,6 +1391,7 @@ async function handleSaveUser(event) {
         role,
         rootPath,
         canControlOpenClaw,
+        tokenProviders,
         disabled,
       });
       showToast("用户已更新", state.editingUser.username);
@@ -1303,6 +1402,7 @@ async function handleSaveUser(event) {
         role,
         rootPath,
         canControlOpenClaw,
+        tokenProviders,
         disabled,
       });
       showToast("用户已创建", username);
@@ -2178,14 +2278,251 @@ function escapeHTML(value) {
     .replaceAll("'", "&#039;");
 }
 
+function syncOpenClawSubView(shouldLoad = false) {
+  const hasContainer = canControlOpenClaw();
+  const hasUsage = canViewTokenUsage();
+  if (!hasContainer && hasUsage) {
+    state.openclawSubTab = "usage";
+  } else if (hasContainer && !hasUsage) {
+    state.openclawSubTab = "container";
+  }
+  const showContainer = state.openclawSubTab === "container" && hasContainer;
+  const showUsage = state.openclawSubTab === "usage" && hasUsage;
+
+  elements.openclawSubnav.hidden = !(hasContainer && hasUsage);
+  elements.openclawSubnav.querySelectorAll("[data-openclaw-tab]").forEach((btn) => {
+    const active = btn.dataset.openclawTab === state.openclawSubTab;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-selected", String(active));
+  });
+  elements.openclawContainerPanel.hidden = !showContainer;
+  elements.openclawUsagePanel.hidden = !showUsage;
+
+  if (showUsage) {
+    elements.openclawViewTitle.textContent = hasContainer ? "小龙虾" : "Token 用量";
+    elements.openclawViewSubtitle.textContent = "查询 sub2api 额度余量、今日与累计 Token 消耗明细。";
+    stopOpenClawPolling();
+    if (shouldLoad) {
+      void refreshTokenUsage(state.selectedTokenProvider, true);
+    }
+  } else if (showContainer) {
+    elements.openclawViewTitle.textContent = hasUsage ? "小龙虾" : "小龙虾状态";
+    elements.openclawViewSubtitle.textContent = "实时监控 OpenClaw 容器运行状态，支持启停开关与一键重启。";
+    if (shouldLoad) {
+      startOpenClawPolling();
+    }
+  } else {
+    stopOpenClawPolling();
+  }
+}
+
+function handleOpenClawSubTabClick(event) {
+  const button = event.target.closest("[data-openclaw-tab]");
+  if (!button) return;
+  const tab = button.dataset.openclawTab;
+  if (tab !== "container" && tab !== "usage") return;
+  if (tab === state.openclawSubTab) return;
+  state.openclawSubTab = tab;
+  syncOpenClawSubView(true);
+}
+
+function handleOpenClawRefresh() {
+  if (state.openclawSubTab === "usage" && canViewTokenUsage()) {
+    void refreshTokenUsage(state.selectedTokenProvider, false);
+  } else if (canControlOpenClaw()) {
+    void refreshOpenClawStatus(false);
+  }
+}
+
+function handleTokenProviderClick(event) {
+  const button = event.target.closest("[data-token-provider]");
+  if (!button) return;
+  const provider = button.dataset.tokenProvider;
+  if (!provider || provider === state.selectedTokenProvider) return;
+  state.selectedTokenProvider = provider;
+  void refreshTokenUsage(provider, false);
+}
+
+async function refreshTokenUsage(provider = "", silent = false) {
+  if (!canViewTokenUsage() || state.tokenUsageBusy) return;
+  state.tokenUsageBusy = true;
+  elements.refreshOpenClawButton.disabled = true;
+  elements.tokenUsageError.hidden = true;
+  try {
+    const data = await loadTokenUsage(provider);
+    state.tokenUsageData = data;
+    state.selectedTokenProvider = data.provider || provider || "";
+    renderTokenUsage(data);
+  } catch (error) {
+    const message = error?.message || "无法获取 Token 用量";
+    elements.tokenUsageError.textContent = message;
+    elements.tokenUsageError.hidden = false;
+    elements.tokenQuotaCard.dataset.state = "error";
+    elements.tokenStatusText.textContent = "查询失败";
+    if (!silent) {
+      showToast("Token 用量查询失败", message);
+    }
+  } finally {
+    state.tokenUsageBusy = false;
+    elements.refreshOpenClawButton.disabled = false;
+  }
+}
+
+function renderTokenUsage(data) {
+  if (!data) return;
+  const providers = Array.isArray(data.providers) ? data.providers : [];
+  if (providers.length > 1) {
+    elements.tokenProviderTabs.hidden = false;
+    elements.tokenProviderTabs.innerHTML = providers.map((name) => `
+      <button class="provider-pill${name === data.provider ? " active" : ""}" type="button" data-token-provider="${escapeHTML(name)}">${escapeHTML(name)}</button>
+    `).join("");
+  } else {
+    elements.tokenProviderTabs.hidden = true;
+    elements.tokenProviderTabs.innerHTML = "";
+  }
+
+  const isActive = Boolean(data.isValid) && String(data.status || "").toLowerCase() === "active";
+  elements.tokenQuotaCard.dataset.state = isActive ? "running" : "error";
+  elements.tokenStatusText.textContent = isActive ? "正常 · Active" : (data.status || "异常");
+  elements.tokenProviderName.textContent = data.provider || "sub2api";
+
+  const modeLabels = {
+    quota_limited: "按额度计费",
+    unlimited: "不限额度",
+    subscription: "订阅模式",
+  };
+  const metaParts = [modeLabels[data.mode] || data.mode || "sub2api"];
+  if (data.avgMs > 0 || data.averageDurationMs > 0) {
+    const avgSec = ((data.averageDurationMs || data.avgMs) / 1000).toFixed(1);
+    metaParts.push(`平均耗时 ${avgSec}s`);
+  }
+  if (data.rpm > 0) {
+    metaParts.push(`${data.rpm.toFixed(1)} RPM`);
+  }
+  elements.tokenQuotaMeta.textContent = metaParts.join(" · ");
+
+  const quota = data.quota;
+  if (quota && quota.limit > 0) {
+    const unit = quota.unit || "USD";
+    const pct = Math.max(0, Math.min(100, (quota.used / quota.limit) * 100));
+    elements.tokenQuotaBalanceLabel.textContent = `剩余额度 (${unit})`;
+    elements.tokenQuotaRemaining.textContent = formatUSD(quota.remaining);
+    elements.tokenQuotaDetail.textContent = `已用 ${formatUSD(quota.used)} / 总额 ${formatUSD(quota.limit)} (${pct.toFixed(1)}%)`;
+    elements.tokenQuotaProgress.hidden = false;
+    elements.tokenQuotaFill.style.width = `${pct.toFixed(1)}%`;
+    elements.tokenQuotaFill.dataset.level = pct >= 90 ? "high" : pct >= 70 ? "warn" : "normal";
+  } else {
+    elements.tokenQuotaBalanceLabel.textContent = "额度状态";
+    elements.tokenQuotaRemaining.textContent = "不限额";
+    elements.tokenQuotaDetail.textContent = quota?.used > 0 ? `已消费 ${formatUSD(quota.used)}` : "";
+    elements.tokenQuotaProgress.hidden = true;
+  }
+
+  const today = data.today || {};
+  const total = data.total || {};
+  elements.tokenTodayTokens.textContent = formatTokens(today.totalTokens);
+  elements.tokenTodayTokensSub.textContent = `输入 ${formatTokens(today.inputTokens)} · 输出 ${formatTokens(today.outputTokens)}${today.cacheReadTokens > 0 ? ` · 缓存 ${formatTokens(today.cacheReadTokens)}` : ""}`;
+  elements.tokenTodayCost.textContent = formatUSD(today.actualCost || today.cost);
+  elements.tokenTodayRequests.textContent = `${formatCount(today.requests)} 次请求`;
+
+  elements.tokenTotalTokens.textContent = formatTokens(total.totalTokens);
+  elements.tokenTotalTokensSub.textContent = `输入 ${formatTokens(total.inputTokens)} · 输出 ${formatTokens(total.outputTokens)}${total.cacheReadTokens > 0 ? ` · 缓存 ${formatTokens(total.cacheReadTokens)}` : ""}`;
+  elements.tokenTotalCost.textContent = formatUSD(total.actualCost || total.cost);
+  elements.tokenTotalRequests.textContent = `${formatCount(total.requests)} 次请求`;
+
+  const models = Array.isArray(data.modelStats) ? data.modelStats : [];
+  elements.tokenModelCount.textContent = models.length ? `${models.length} 个模型` : "";
+  if (!models.length) {
+    elements.tokenModelList.innerHTML = '<div class="empty-state compact"><span>暂无模型用量数据</span></div>';
+  } else {
+    const maxModelValue = Math.max(
+      ...models.map((m) => (m.actualCost > 0 ? m.actualCost : m.totalTokens)),
+      1,
+    );
+    elements.tokenModelList.innerHTML = models.map((m) => {
+      const value = m.actualCost > 0 ? m.actualCost : m.totalTokens;
+      const width = Math.max(3, Math.min(100, (value / maxModelValue) * 100));
+      return `
+        <div class="token-stat-row">
+          <div class="token-stat-top">
+            <strong class="token-stat-name" title="${escapeHTML(m.model)}">${escapeHTML(m.model)}</strong>
+            <span class="token-stat-cost">${formatUSD(m.actualCost)}</span>
+          </div>
+          <div class="token-stat-bar"><span style="width:${width.toFixed(1)}%"></span></div>
+          <div class="token-stat-meta">
+            <span>${formatTokens(m.totalTokens)} tokens</span>
+            <span>${formatCount(m.requests)} 次请求</span>
+          </div>
+        </div>
+      `;
+    }).join("");
+  }
+
+  const daily = Array.isArray(data.dailyUsage) ? data.dailyUsage : [];
+  elements.tokenDailyCount.textContent = daily.length ? `最近 ${daily.length} 天` : "";
+  if (!daily.length) {
+    elements.tokenDailyList.innerHTML = '<div class="empty-state compact"><span>暂无每日用量记录</span></div>';
+  } else {
+    const maxDailyValue = Math.max(
+      ...daily.map((d) => (d.actualCost > 0 ? d.actualCost : d.totalTokens)),
+      1,
+    );
+    elements.tokenDailyList.innerHTML = daily.map((d) => {
+      const value = d.actualCost > 0 ? d.actualCost : d.totalTokens;
+      const width = Math.max(3, Math.min(100, (value / maxDailyValue) * 100));
+      return `
+        <div class="token-stat-row">
+          <div class="token-stat-top">
+            <strong class="token-stat-name">${escapeHTML(d.date)}</strong>
+            <span class="token-stat-cost">${formatUSD(d.actualCost)}</span>
+          </div>
+          <div class="token-stat-bar"><span style="width:${width.toFixed(1)}%"></span></div>
+          <div class="token-stat-meta">
+            <span>${formatTokens(d.totalTokens)} tokens</span>
+            <span>${formatCount(d.requests)} 次请求</span>
+          </div>
+        </div>
+      `;
+    }).join("");
+  }
+
+  const checkedTime = data.checkedAt
+    ? new Date(data.checkedAt).toLocaleTimeString("zh-CN", { hour12: false })
+    : "";
+  elements.tokenUsageUpdatedAt.textContent = checkedTime
+    ? `数据来源 sub2api · 上次查询 ${checkedTime}`
+    : "数据来源 sub2api";
+}
+
+function formatTokens(value) {
+  const n = Number(value) || 0;
+  if (n >= 1e9) return `${(n / 1e9).toFixed(2)}B`;
+  if (n >= 1e6) return `${(n / 1e6).toFixed(2)}M`;
+  if (n >= 1e3) return `${(n / 1e3).toFixed(1)}K`;
+  return String(Math.round(n));
+}
+
+function formatUSD(value) {
+  const n = Number(value) || 0;
+  if (n === 0) return "$0.00";
+  if (Math.abs(n) < 0.01) return `$${n.toFixed(4)}`;
+  return `$${n.toFixed(2)}`;
+}
+
+function formatCount(value) {
+  const n = Number(value) || 0;
+  return n.toLocaleString("zh-CN");
+}
+
 function startOpenClawPolling() {
   stopOpenClawPolling();
-  if (!canControlOpenClaw()) return;
+  if (!canControlOpenClaw() || state.openclawSubTab !== "container") return;
   void refreshOpenClawStatus(true);
   openclawPollTimer = window.setInterval(() => {
     if (
       document.visibilityState === "visible" &&
       state.view === "openclaw" &&
+      state.openclawSubTab === "container" &&
       !state.openclawBusy
     ) {
       void refreshOpenClawStatus(true);

@@ -34,6 +34,7 @@ type authPrincipal struct {
 	Role               string
 	RootPath           string
 	CanControlOpenClaw bool
+	TokenProviders     []string
 	BuiltIn            bool
 	FromToken          bool
 }
@@ -51,6 +52,7 @@ type userRecord struct {
 	Role               string    `json:"role"`
 	RootPath           string    `json:"rootPath"`
 	CanControlOpenClaw bool      `json:"canControlOpenClaw,omitempty"`
+	TokenProviders     []string  `json:"tokenProviders,omitempty"`
 	PasswordHash       string    `json:"passwordHash"`
 	Disabled           bool      `json:"disabled,omitempty"`
 	CreatedAt          time.Time `json:"createdAt"`
@@ -63,6 +65,7 @@ type userView struct {
 	RootPath           string    `json:"rootPath"`
 	ServerRootPath     string    `json:"serverRootPath"`
 	CanControlOpenClaw bool      `json:"canControlOpenClaw,omitempty"`
+	TokenProviders     []string  `json:"tokenProviders,omitempty"`
 	Disabled           bool      `json:"disabled,omitempty"`
 	BuiltIn            bool      `json:"builtIn,omitempty"`
 	CreatedAt          time.Time `json:"createdAt,omitempty"`
@@ -149,6 +152,7 @@ func (u *userStore) viewForPrincipal(principal authPrincipal) userView {
 		RootPath:           principal.RootPath,
 		ServerRootPath:     u.paths.serverPath(principal.RootPath),
 		CanControlOpenClaw: principal.canManageOpenClaw(),
+		TokenProviders:     append([]string(nil), principal.TokenProviders...),
 		BuiltIn:            principal.BuiltIn,
 	}
 }
@@ -160,6 +164,7 @@ func (u *userStore) viewForRecord(record userRecord) userView {
 		RootPath:           record.RootPath,
 		ServerRootPath:     u.paths.serverPath(record.RootPath),
 		CanControlOpenClaw: record.Role == roleAdmin || record.CanControlOpenClaw,
+		TokenProviders:     append([]string(nil), record.TokenProviders...),
 		Disabled:           record.Disabled,
 		CreatedAt:          record.CreatedAt,
 		UpdatedAt:          record.UpdatedAt,
@@ -194,7 +199,7 @@ func (u *userStore) listViews(hasBuiltInAdmin bool) []userView {
 	return views
 }
 
-func (u *userStore) create(rawUsername, password, role, rawRootPath string, canControlOpenClaw, disabled bool) (userView, error) {
+func (u *userStore) create(rawUsername, password, role, rawRootPath string, canControlOpenClaw bool, tokenProviders []string, disabled bool) (userView, error) {
 	username, err := validateUsername(rawUsername)
 	if err != nil {
 		return userView{}, err
@@ -210,8 +215,10 @@ func (u *userStore) create(rawUsername, password, role, rawRootPath string, canC
 		return userView{}, err
 	}
 	rootPath := ""
+	cleanedProviders := cleanTokenProviders(tokenProviders)
 	if role == roleAdmin {
 		canControlOpenClaw = true
+		cleanedProviders = nil
 	} else {
 		rootPath, err = u.paths.ensureSubdirectory(rawRootPath)
 		if err != nil {
@@ -229,6 +236,7 @@ func (u *userStore) create(rawUsername, password, role, rawRootPath string, canC
 		Role:               role,
 		RootPath:           rootPath,
 		CanControlOpenClaw: canControlOpenClaw,
+		TokenProviders:     cleanedProviders,
 		PasswordHash:       passwordHash,
 		Disabled:           disabled,
 		CreatedAt:          now,
@@ -248,7 +256,7 @@ func (u *userStore) create(rawUsername, password, role, rawRootPath string, canC
 	return u.viewForRecord(record), nil
 }
 
-func (u *userStore) update(rawUsername, password, role, rawRootPath string, canControlOpenClaw, disabled bool) (userView, error) {
+func (u *userStore) update(rawUsername, password, role, rawRootPath string, canControlOpenClaw bool, tokenProviders []string, disabled bool) (userView, error) {
 	username := normalizeUsername(rawUsername)
 	if username == builtInAdminUsername {
 		return userView{}, errors.New("系统内置管理员不支持在此修改")
@@ -263,8 +271,10 @@ func (u *userStore) update(rawUsername, password, role, rawRootPath string, canC
 		}
 	}
 	rootPath := ""
+	cleanedProviders := cleanTokenProviders(tokenProviders)
 	if role == roleAdmin {
 		canControlOpenClaw = true
+		cleanedProviders = nil
 	} else {
 		rootPath, err = u.paths.ensureSubdirectory(rawRootPath)
 		if err != nil {
@@ -282,6 +292,7 @@ func (u *userStore) update(rawUsername, password, role, rawRootPath string, canC
 	updated.Role = role
 	updated.RootPath = rootPath
 	updated.CanControlOpenClaw = canControlOpenClaw
+	updated.TokenProviders = cleanedProviders
 	updated.Disabled = disabled
 	updated.UpdatedAt = time.Now().UTC()
 	if password != "" {
@@ -448,17 +459,41 @@ func (s *Server) handleListUsers(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"users": users})
 }
 
+func cleanTokenProviders(providers []string) []string {
+	if len(providers) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(providers))
+	cleaned := make([]string, 0, len(providers))
+	for _, raw := range providers {
+		name := strings.TrimSpace(raw)
+		if name == "" {
+			continue
+		}
+		if _, ok := seen[name]; ok {
+			continue
+		}
+		seen[name] = struct{}{}
+		cleaned = append(cleaned, name)
+	}
+	if len(cleaned) == 0 {
+		return nil
+	}
+	return cleaned
+}
+
 func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.requireAdmin(w, r); !ok {
 		return
 	}
 	var request struct {
-		Username           string `json:"username"`
-		Password           string `json:"password"`
-		Role               string `json:"role"`
-		RootPath           string `json:"rootPath"`
-		CanControlOpenClaw bool   `json:"canControlOpenClaw"`
-		Disabled           bool   `json:"disabled"`
+		Username           string   `json:"username"`
+		Password           string   `json:"password"`
+		Role               string   `json:"role"`
+		RootPath           string   `json:"rootPath"`
+		CanControlOpenClaw bool     `json:"canControlOpenClaw"`
+		TokenProviders     []string `json:"tokenProviders"`
+		Disabled           bool     `json:"disabled"`
 	}
 	if err := decodeJSON(w, r, &request); err != nil {
 		writeError(w, http.StatusBadRequest, errors.New("创建用户请求格式错误"))
@@ -470,6 +505,7 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 		request.Role,
 		request.RootPath,
 		request.CanControlOpenClaw,
+		request.TokenProviders,
 		request.Disabled,
 	)
 	if err != nil {
@@ -491,11 +527,12 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 	}
 	targetUsername := normalizeUsername(r.PathValue("username"))
 	var request struct {
-		Password           string `json:"password"`
-		Role               string `json:"role"`
-		RootPath           string `json:"rootPath"`
-		CanControlOpenClaw bool   `json:"canControlOpenClaw"`
-		Disabled           bool   `json:"disabled"`
+		Password           string   `json:"password"`
+		Role               string   `json:"role"`
+		RootPath           string   `json:"rootPath"`
+		CanControlOpenClaw bool     `json:"canControlOpenClaw"`
+		TokenProviders     []string `json:"tokenProviders"`
+		Disabled           bool     `json:"disabled"`
 	}
 	if err := decodeJSON(w, r, &request); err != nil {
 		writeError(w, http.StatusBadRequest, errors.New("更新用户请求格式错误"))
@@ -511,6 +548,7 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 		request.Role,
 		request.RootPath,
 		request.CanControlOpenClaw,
+		request.TokenProviders,
 		request.Disabled,
 	)
 	if err != nil {

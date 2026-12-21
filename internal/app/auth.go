@@ -48,13 +48,14 @@ type authenticator struct {
 	password        string
 	cookieSecure    bool
 	openclawEnabled bool
+	tokenUsage      *tokenUsageService
 	users           *userStore
 	key             []byte
 	mu              sync.Mutex
 	attempts        map[string]loginAttempt
 }
 
-func newAuthenticator(password string, cookieSecure, openclawEnabled bool, users *userStore) *authenticator {
+func newAuthenticator(password string, cookieSecure, openclawEnabled bool, tokenUsage *tokenUsageService, users *userStore) *authenticator {
 	var key []byte
 	if password != "" {
 		sum := sha256.Sum256([]byte("clawfiles/session/" + password))
@@ -67,6 +68,7 @@ func newAuthenticator(password string, cookieSecure, openclawEnabled bool, users
 		password:        password,
 		cookieSecure:    cookieSecure,
 		openclawEnabled: openclawEnabled,
+		tokenUsage:      tokenUsage,
 		users:           users,
 		key:             key,
 		attempts:        make(map[string]loginAttempt),
@@ -139,6 +141,7 @@ func (a *authenticator) authenticate(r *http.Request) (authPrincipal, bool) {
 		Role:               record.Role,
 		RootPath:           record.RootPath,
 		CanControlOpenClaw: record.Role == roleAdmin || record.CanControlOpenClaw,
+		TokenProviders:     append([]string(nil), record.TokenProviders...),
 		BuiltIn:            false,
 	}, true
 }
@@ -220,6 +223,7 @@ func (a *authenticator) login(w http.ResponseWriter, r *http.Request) {
 			Role:               record.Role,
 			RootPath:           record.RootPath,
 			CanControlOpenClaw: record.Role == roleAdmin || record.CanControlOpenClaw,
+			TokenProviders:     append([]string(nil), record.TokenProviders...),
 			BuiltIn:            false,
 		}
 		version = sessionVersionForSecret(record.PasswordHash)
@@ -253,6 +257,9 @@ func (a *authenticator) login(w http.ResponseWriter, r *http.Request) {
 	}
 	if principal.canManageOpenClaw() {
 		response["openclawEnabled"] = a.openclawEnabled
+	}
+	if principal.isAdmin() || (a.tokenUsage != nil && len(a.tokenUsage.allowedProviders(principal)) > 0) {
+		response["tokenUsageEnabled"] = true
 	}
 	writeJSON(w, http.StatusOK, response)
 }

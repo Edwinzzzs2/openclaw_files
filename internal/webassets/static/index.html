@@ -214,57 +214,137 @@
       <section class="view" id="openclaw-view" data-view-panel="openclaw">
         <header class="page-heading">
           <div class="heading-copy">
-            <h1>小龙虾状态</h1>
-            <p>实时监控 OpenClaw 容器运行状态，支持启停开关与一键重启。</p>
+            <h1 id="openclaw-view-title">小龙虾</h1>
+            <p id="openclaw-view-subtitle">实时监控 OpenClaw 容器运行状态与 sub2api Token 用量。</p>
           </div>
           <div class="page-actions">
             <button class="button" id="refresh-openclaw-button" type="button">刷新</button>
           </div>
         </header>
 
-        <section class="openclaw-hero" id="openclaw-card" data-state="unknown">
-          <div class="openclaw-hero-main">
-            <div class="openclaw-status-pill" id="openclaw-status-pill">
-              <span class="openclaw-dot" aria-hidden="true"></span>
-              <span id="openclaw-status-text">检测中</span>
+        <div class="openclaw-subnav" id="openclaw-subnav" role="tablist" aria-label="小龙虾功能切换" hidden>
+          <button class="subnav-button active" type="button" role="tab" aria-selected="true" data-openclaw-tab="container">容器状态</button>
+          <button class="subnav-button" type="button" role="tab" aria-selected="false" data-openclaw-tab="usage">Token 用量</button>
+        </div>
+
+        <div id="openclaw-container-panel">
+          <section class="openclaw-hero" id="openclaw-card" data-state="unknown">
+            <div class="openclaw-hero-main">
+              <div class="openclaw-status-pill" id="openclaw-status-pill">
+                <span class="openclaw-dot" aria-hidden="true"></span>
+                <span id="openclaw-status-text">检测中</span>
+              </div>
+              <h2 id="openclaw-container-name">OpenClaw</h2>
+              <p class="openclaw-image" id="openclaw-image-name">正在连接 Docker 服务…</p>
             </div>
-            <h2 id="openclaw-container-name">OpenClaw</h2>
-            <p class="openclaw-image" id="openclaw-image-name">正在连接 Docker 服务…</p>
-          </div>
-          <div class="openclaw-controls">
-            <label class="ios-switch-wrap" for="openclaw-power-switch">
-              <span id="openclaw-switch-label">容器运行</span>
-              <span class="ios-switch">
-                <input id="openclaw-power-switch" type="checkbox" role="switch" />
-                <span class="ios-switch-track" aria-hidden="true"></span>
-              </span>
-            </label>
-            <button class="button primary" id="openclaw-restart-button" type="button">重启小龙虾</button>
-          </div>
-        </section>
+            <div class="openclaw-controls">
+              <label class="ios-switch-wrap" for="openclaw-power-switch">
+                <span id="openclaw-switch-label">容器运行</span>
+                <span class="ios-switch">
+                  <input id="openclaw-power-switch" type="checkbox" role="switch" />
+                  <span class="ios-switch-track" aria-hidden="true"></span>
+                </span>
+              </label>
+              <button class="button primary" id="openclaw-restart-button" type="button">重启小龙虾</button>
+            </div>
+          </section>
 
-        <p class="openclaw-error" id="openclaw-error" role="alert" hidden></p>
+          <p class="openclaw-error" id="openclaw-error" role="alert" hidden></p>
 
-        <section class="openclaw-metrics" aria-label="小龙虾运行指标">
-          <article class="metric-card">
-            <span>健康状态</span>
-            <strong id="openclaw-health-value">--</strong>
-          </article>
-          <article class="metric-card">
-            <span>运行时长</span>
-            <strong id="openclaw-uptime-value">--</strong>
-          </article>
-          <article class="metric-card">
-            <span id="openclaw-cpu-label">CPU 占用</span>
-            <strong id="openclaw-cpu-value">--</strong>
-          </article>
-          <article class="metric-card">
-            <span id="openclaw-memory-label">内存占用</span>
-            <strong id="openclaw-memory-value">--</strong>
-          </article>
-        </section>
+          <section class="openclaw-metrics" aria-label="小龙虾运行指标">
+            <article class="metric-card">
+              <span>健康状态</span>
+              <strong id="openclaw-health-value">--</strong>
+            </article>
+            <article class="metric-card">
+              <span>运行时长</span>
+              <strong id="openclaw-uptime-value">--</strong>
+            </article>
+            <article class="metric-card">
+              <span id="openclaw-cpu-label">CPU 占用</span>
+              <strong id="openclaw-cpu-value">--</strong>
+            </article>
+            <article class="metric-card">
+              <span id="openclaw-memory-label">内存占用</span>
+              <strong id="openclaw-memory-value">--</strong>
+            </article>
+          </section>
 
-        <p class="openclaw-footnote" id="openclaw-updated-at">每 5 秒自动刷新状态</p>
+          <p class="openclaw-footnote" id="openclaw-updated-at">每 5 秒自动刷新状态</p>
+        </div>
+
+        <div id="openclaw-usage-panel" hidden>
+          <div class="token-provider-bar" id="token-provider-tabs" hidden></div>
+
+          <p class="openclaw-error" id="token-usage-error" role="alert" hidden></p>
+
+          <section class="token-quota-card" id="token-quota-card" data-state="unknown">
+            <div class="token-quota-header">
+              <div class="token-quota-title">
+                <div class="openclaw-status-pill">
+                  <span class="openclaw-dot" aria-hidden="true"></span>
+                  <span id="token-status-text">查询中</span>
+                </div>
+                <h2 id="token-provider-name">sub2api</h2>
+                <p class="openclaw-image" id="token-quota-meta">正在读取 Token 用量…</p>
+              </div>
+              <div class="token-quota-balance">
+                <span id="token-quota-balance-label">剩余额度</span>
+                <strong id="token-quota-remaining">--</strong>
+                <small id="token-quota-detail"></small>
+              </div>
+            </div>
+            <div class="token-quota-progress" id="token-quota-progress" hidden>
+              <span id="token-quota-fill"></span>
+            </div>
+          </section>
+
+          <section class="openclaw-metrics token-metrics" aria-label="Token 消耗汇总">
+            <article class="metric-card">
+              <span>今日 Token</span>
+              <strong id="token-today-tokens">--</strong>
+              <small class="metric-sub" id="token-today-tokens-sub"></small>
+            </article>
+            <article class="metric-card">
+              <span>今日费用</span>
+              <strong id="token-today-cost">--</strong>
+              <small class="metric-sub" id="token-today-requests"></small>
+            </article>
+            <article class="metric-card">
+              <span>累计 Token</span>
+              <strong id="token-total-tokens">--</strong>
+              <small class="metric-sub" id="token-total-tokens-sub"></small>
+            </article>
+            <article class="metric-card">
+              <span>累计费用</span>
+              <strong id="token-total-cost">--</strong>
+              <small class="metric-sub" id="token-total-requests"></small>
+            </article>
+          </section>
+
+          <section class="token-breakdown-grid" aria-label="模型与每日用量明细">
+            <article class="token-panel">
+              <header class="token-panel-header">
+                <h3>模型消耗分布</h3>
+                <span id="token-model-count"></span>
+              </header>
+              <div class="token-stat-list" id="token-model-list">
+                <div class="empty-state compact"><span>暂无模型用量数据</span></div>
+              </div>
+            </article>
+            <article class="token-panel">
+              <header class="token-panel-header">
+                <h3>近 14 天用量</h3>
+                <span id="token-daily-count"></span>
+              </header>
+              <div class="token-stat-list" id="token-daily-list">
+                <div class="empty-state compact"><span>暂无每日用量记录</span></div>
+              </div>
+            </article>
+          </section>
+
+          <p class="openclaw-footnote" id="token-usage-updated-at"></p>
+        </div>
       </section>
     </main>
 
@@ -456,6 +536,11 @@
         <input id="user-openclaw-checkbox" type="checkbox" />
         <span>允许查看并控制小龙虾容器（启停 / 重启）</span>
       </label>
+      <div class="field" id="user-token-providers-field">
+        <span>允许查询的 Token 用量账号</span>
+        <div class="provider-checkbox-list" id="user-token-providers-list"></div>
+        <small class="field-hint">勾选后该用户可查看对应分组的 sub2api 额度与消耗（管理员默认可见全部）。</small>
+      </div>
       <label class="checkbox-field" id="user-disabled-field">
         <input id="user-disabled-checkbox" type="checkbox" />
         <span>禁用此账号（禁用后无法登录）</span>

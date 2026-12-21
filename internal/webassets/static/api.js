@@ -95,6 +95,15 @@ export function runOpenClawAction(action) {
   });
 }
 
+export function listTokenProviders() {
+  return apiFetch("/api/admin/token-providers");
+}
+
+export function loadTokenUsage(provider = "") {
+  const query = provider ? `?provider=${encodeURIComponent(provider)}` : "";
+  return apiFetch(`/api/token-usage${query}`);
+}
+
 export function loadConfig() {
   return apiFetch("/api/config");
 }
