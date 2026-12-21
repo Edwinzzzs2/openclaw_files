@@ -218,6 +218,7 @@
             <p id="openclaw-view-subtitle">实时监控 OpenClaw 容器运行状态与 sub2api Token 用量。</p>
           </div>
           <div class="page-actions">
+            <button class="button" id="edit-token-aliases-button" type="button" hidden>设置别名</button>
             <button class="button" id="refresh-openclaw-button" type="button">刷新</button>
           </div>
         </header>
@@ -281,9 +282,12 @@
           <section class="token-quota-card" id="token-quota-card" data-state="unknown">
             <div class="token-quota-header">
               <div class="token-quota-title">
-                <div class="openclaw-status-pill">
-                  <span class="openclaw-dot" aria-hidden="true"></span>
-                  <span id="token-status-text">查询中</span>
+                <div class="token-badges-row">
+                  <div class="openclaw-status-pill">
+                    <span class="openclaw-dot" aria-hidden="true"></span>
+                    <span id="token-status-text">查询中</span>
+                  </div>
+                  <span class="token-plan-badge" id="token-plan-badge" hidden></span>
                 </div>
                 <h2 id="token-provider-name">sub2api</h2>
                 <p class="openclaw-image" id="token-quota-meta">正在读取 Token 用量…</p>
@@ -297,50 +301,40 @@
             <div class="token-quota-progress" id="token-quota-progress" hidden>
               <span id="token-quota-fill"></span>
             </div>
+            <div class="token-sub-windows" id="token-sub-windows" hidden></div>
           </section>
 
           <section class="openclaw-metrics token-metrics" aria-label="Token 消耗汇总">
             <article class="metric-card">
-              <span>今日 Token</span>
-              <strong id="token-today-tokens">--</strong>
-              <small class="metric-sub" id="token-today-tokens-sub"></small>
-            </article>
-            <article class="metric-card">
-              <span>今日费用</span>
+              <span id="token-metric-1-label">今日费用</span>
               <strong id="token-today-cost">--</strong>
               <small class="metric-sub" id="token-today-requests"></small>
             </article>
             <article class="metric-card">
-              <span>累计 Token</span>
-              <strong id="token-total-tokens">--</strong>
-              <small class="metric-sub" id="token-total-tokens-sub"></small>
+              <span id="token-metric-2-label">今日 Token</span>
+              <strong id="token-today-tokens">--</strong>
+              <small class="metric-sub" id="token-today-tokens-sub"></small>
             </article>
             <article class="metric-card">
-              <span>累计费用</span>
+              <span id="token-metric-3-label">累计费用</span>
               <strong id="token-total-cost">--</strong>
               <small class="metric-sub" id="token-total-requests"></small>
             </article>
+            <article class="metric-card">
+              <span id="token-metric-4-label">累计 Token</span>
+              <strong id="token-total-tokens">--</strong>
+              <small class="metric-sub" id="token-total-tokens-sub"></small>
+            </article>
           </section>
 
-          <section class="token-breakdown-grid" aria-label="模型与每日用量明细">
-            <article class="token-panel">
-              <header class="token-panel-header">
-                <h3>模型消耗分布</h3>
-                <span id="token-model-count"></span>
-              </header>
-              <div class="token-stat-list" id="token-model-list">
-                <div class="empty-state compact"><span>暂无模型用量数据</span></div>
-              </div>
-            </article>
-            <article class="token-panel">
-              <header class="token-panel-header">
-                <h3>近 14 天用量</h3>
-                <span id="token-daily-count"></span>
-              </header>
-              <div class="token-stat-list" id="token-daily-list">
-                <div class="empty-state compact"><span>暂无每日用量记录</span></div>
-              </div>
-            </article>
+          <section class="token-panel token-daily-panel" aria-label="近 7 天用量">
+            <header class="token-panel-header">
+              <h3>近 7 天用量</h3>
+              <span id="token-daily-count"></span>
+            </header>
+            <div class="token-stat-list" id="token-daily-list">
+              <div class="empty-state compact"><span>暂无每日用量记录</span></div>
+            </div>
           </section>
 
           <p class="openclaw-footnote" id="token-usage-updated-at"></p>
@@ -587,6 +581,21 @@
       <button class="button" type="button" data-close-dialog="openclaw-confirm-dialog">取消</button>
       <button class="button primary" id="openclaw-confirm-button" type="button">确认</button>
     </footer>
+  </dialog>
+
+  <dialog class="dialog small-dialog" id="token-alias-dialog">
+    <form method="dialog" id="token-alias-form">
+      <header class="dialog-header">
+        <strong>设置账号别名</strong>
+        <button class="icon-button" type="button" data-close-dialog="token-alias-dialog" aria-label="关闭">×</button>
+      </header>
+      <div class="token-alias-list" id="token-alias-list"></div>
+      <p class="form-error" id="token-alias-error" role="alert"></p>
+      <footer class="dialog-footer">
+        <button class="button" type="button" data-close-dialog="token-alias-dialog">取消</button>
+        <button class="button primary" id="token-alias-submit-button" type="submit">保存</button>
+      </footer>
+    </form>
   </dialog>
 
   <aside class="toast" id="toast" role="status" aria-live="polite">

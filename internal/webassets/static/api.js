@@ -99,6 +99,13 @@ export function listTokenProviders() {
   return apiFetch("/api/admin/token-providers");
 }
 
+export function saveTokenProviderAliases(aliases) {
+  return apiFetch("/api/admin/token-providers/aliases", {
+    method: "PUT",
+    body: { aliases },
+  });
+}
+
 export function loadTokenUsage(provider = "") {
   const query = provider ? `?provider=${encodeURIComponent(provider)}` : "";
   return apiFetch(`/api/token-usage${query}`);

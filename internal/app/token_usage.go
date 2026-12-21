@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -25,6 +26,21 @@ type tokenUsageQuota struct {
 	Used      float64 `json:"used"`
 	Remaining float64 `json:"remaining"`
 	Unit      string  `json:"unit"`
+}
+
+type tokenUsageSubscription struct {
+	DailyLimitUSD      *float64 `json:"dailyLimitUsd,omitempty"`
+	DailyUsageUSD      float64  `json:"dailyUsageUsd"`
+	DailyResetAt       string   `json:"dailyResetAt,omitempty"`
+	WeeklyLimitUSD     *float64 `json:"weeklyLimitUsd,omitempty"`
+	WeeklyUsageUSD     float64  `json:"weeklyUsageUsd"`
+	WeeklyWindowStart  string   `json:"weeklyWindowStart,omitempty"`
+	WeeklyResetAt      string   `json:"weeklyResetAt,omitempty"`
+	MonthlyLimitUSD    *float64 `json:"monthlyLimitUsd,omitempty"`
+	MonthlyUsageUSD    float64  `json:"monthlyUsageUsd"`
+	MonthlyWindowStart string   `json:"monthlyWindowStart,omitempty"`
+	MonthlyResetAt     string   `json:"monthlyResetAt,omitempty"`
+	ExpiresAt          string   `json:"expiresAt,omitempty"`
 }
 
 type tokenUsageTotals struct {
@@ -60,34 +76,99 @@ type tokenDailyUsage struct {
 }
 
 type tokenUsageResponse struct {
-	Provider   string            `json:"provider"`
-	Providers  []string          `json:"providers"`
-	IsValid    bool              `json:"isValid"`
-	Status     string            `json:"status"`
-	Mode       string            `json:"mode,omitempty"`
-	Quota      *tokenUsageQuota  `json:"quota,omitempty"`
-	Today      tokenUsageTotals  `json:"today"`
-	Total      tokenUsageTotals  `json:"total"`
-	RPM        float64           `json:"rpm,omitempty"`
-	TPM        float64           `json:"tpm,omitempty"`
-	AvgMs      float64           `json:"averageDurationMs,omitempty"`
-	ModelStats []tokenModelStat  `json:"modelStats"`
-	DailyUsage []tokenDailyUsage `json:"dailyUsage"`
-	CheckedAt  time.Time         `json:"checkedAt"`
+	Provider       string                  `json:"provider"`
+	ProviderLabel  string                  `json:"providerLabel"`
+	Providers      []string                `json:"providers"`
+	ProviderLabels map[string]string       `json:"providerLabels,omitempty"`
+	IsValid        bool                    `json:"isValid"`
+	Status         string                  `json:"status"`
+	Mode           string                  `json:"mode,omitempty"`
+	PlanName       string                  `json:"planName,omitempty"`
+	Unit           string                  `json:"unit,omitempty"`
+	Balance        *float64                `json:"balance,omitempty"`
+	Remaining      *float64                `json:"remaining,omitempty"`
+	Quota          *tokenUsageQuota        `json:"quota,omitempty"`
+	Subscription   *tokenUsageSubscription `json:"subscription,omitempty"`
+	Today          tokenUsageTotals        `json:"today"`
+	Total          tokenUsageTotals        `json:"total"`
+	RPM            float64                 `json:"rpm,omitempty"`
+	TPM            float64                 `json:"tpm,omitempty"`
+	AvgMs          float64                 `json:"averageDurationMs,omitempty"`
+	ModelStats     []tokenModelStat        `json:"modelStats"`
+	DailyUsage     []tokenDailyUsage       `json:"dailyUsage"`
+	CheckedAt      time.Time               `json:"checkedAt"`
 }
 
 type tokenUsageService struct {
-	configPath string
-	httpClient *http.Client
+	configPath  string
+	aliasesPath string
+	aliasesMu   sync.RWMutex
+	httpClient  *http.Client
 }
 
-func newTokenUsageService(storageRoot string) *tokenUsageService {
+func newTokenUsageService(storageRoot, metadataDirectory string) *tokenUsageService {
 	return &tokenUsageService{
-		configPath: filepath.Join(storageRoot, "openclaw.json"),
+		configPath:  filepath.Join(storageRoot, "openclaw.json"),
+		aliasesPath: filepath.Join(metadataDirectory, "token_aliases.json"),
 		httpClient: &http.Client{
 			Timeout: 8 * time.Second,
 		},
 	}
+}
+
+func (t *tokenUsageService) loadAliases() map[string]string {
+	t.aliasesMu.RLock()
+	defer t.aliasesMu.RUnlock()
+	data, err := os.ReadFile(t.aliasesPath)
+	if err != nil {
+		return map[string]string{}
+	}
+	var raw map[string]string
+	if err := json.Unmarshal(data, &raw); err != nil || raw == nil {
+		return map[string]string{}
+	}
+	cleaned := make(map[string]string, len(raw))
+	for k, v := range raw {
+		key := strings.TrimSpace(k)
+		val := strings.TrimSpace(v)
+		if key != "" && val != "" {
+			cleaned[key] = val
+		}
+	}
+	return cleaned
+}
+
+func (t *tokenUsageService) saveAliases(input map[string]string) (map[string]string, error) {
+	cleaned := make(map[string]string, len(input))
+	for k, v := range input {
+		key := strings.TrimSpace(k)
+		val := strings.TrimSpace(v)
+		if key == "" || val == "" {
+			continue
+		}
+		if len([]rune(val)) > 48 {
+			return nil, errors.New("别名长度不能超过 48 个字符")
+		}
+		cleaned[key] = val
+	}
+	t.aliasesMu.Lock()
+	defer t.aliasesMu.Unlock()
+	if err := os.MkdirAll(filepath.Dir(t.aliasesPath), 0o750); err != nil {
+		return nil, err
+	}
+	encoded, err := json.MarshalIndent(cleaned, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	tmpPath := t.aliasesPath + ".tmp"
+	if err := os.WriteFile(tmpPath, encoded, 0o600); err != nil {
+		return nil, err
+	}
+	if err := os.Rename(tmpPath, t.aliasesPath); err != nil {
+		_ = os.Remove(tmpPath)
+		return nil, err
+	}
+	return cleaned, nil
 }
 
 func (t *tokenUsageService) loadProviders() ([]openClawProviderConfig, error) {
@@ -197,15 +278,31 @@ func (t *tokenUsageService) fetchUsage(ctx context.Context, provider openClawPro
 	}
 
 	var raw struct {
-		IsValid bool   `json:"isValid"`
-		Status  string `json:"status"`
-		Mode    string `json:"mode"`
-		Quota   *struct {
+		IsValid   bool     `json:"isValid"`
+		Status    string   `json:"status"`
+		Mode      string   `json:"mode"`
+		PlanName  string   `json:"planName"`
+		Unit      string   `json:"unit"`
+		Balance   *float64 `json:"balance"`
+		Remaining *float64 `json:"remaining"`
+		Quota     *struct {
 			Limit     float64 `json:"limit"`
 			Used      float64 `json:"used"`
 			Remaining float64 `json:"remaining"`
 			Unit      string  `json:"unit"`
 		} `json:"quota"`
+		Subscription *struct {
+			DailyLimitUSD      *float64 `json:"daily_limit_usd"`
+			DailyUsageUSD      float64  `json:"daily_usage_usd"`
+			DailyWindowStart   string   `json:"daily_window_start"`
+			WeeklyLimitUSD     *float64 `json:"weekly_limit_usd"`
+			WeeklyUsageUSD     float64  `json:"weekly_usage_usd"`
+			WeeklyWindowStart  string   `json:"weekly_window_start"`
+			MonthlyLimitUSD    *float64 `json:"monthly_limit_usd"`
+			MonthlyUsageUSD    float64  `json:"monthly_usage_usd"`
+			MonthlyWindowStart string   `json:"monthly_window_start"`
+			ExpiresAt          string   `json:"expires_at"`
+		} `json:"subscription"`
 		Usage struct {
 			AverageDurationMs float64 `json:"average_duration_ms"`
 			RPM               float64 `json:"rpm"`
@@ -255,12 +352,20 @@ func (t *tokenUsageService) fetchUsage(ctx context.Context, provider openClawPro
 		return tokenUsageResponse{}, fmt.Errorf("解析用量数据失败: %w", err)
 	}
 
+	status := strings.TrimSpace(raw.Status)
+	if status == "" && raw.IsValid {
+		status = "active"
+	}
 	result := tokenUsageResponse{
 		Provider:  provider.Name,
 		Providers: providerNames,
 		IsValid:   raw.IsValid,
-		Status:    raw.Status,
+		Status:    status,
 		Mode:      raw.Mode,
+		PlanName:  strings.TrimSpace(raw.PlanName),
+		Unit:      strings.TrimSpace(raw.Unit),
+		Balance:   raw.Balance,
+		Remaining: raw.Remaining,
 		RPM:       raw.Usage.RPM,
 		TPM:       raw.Usage.TPM,
 		AvgMs:     raw.Usage.AverageDurationMs,
@@ -296,6 +401,29 @@ func (t *tokenUsageService) fetchUsage(ctx context.Context, provider openClawPro
 			Unit:      raw.Quota.Unit,
 		}
 	}
+	if raw.Subscription != nil {
+		sub := &tokenUsageSubscription{
+			DailyLimitUSD:      raw.Subscription.DailyLimitUSD,
+			DailyUsageUSD:      raw.Subscription.DailyUsageUSD,
+			WeeklyLimitUSD:     raw.Subscription.WeeklyLimitUSD,
+			WeeklyUsageUSD:     raw.Subscription.WeeklyUsageUSD,
+			WeeklyWindowStart:  strings.TrimSpace(raw.Subscription.WeeklyWindowStart),
+			MonthlyLimitUSD:    raw.Subscription.MonthlyLimitUSD,
+			MonthlyUsageUSD:    raw.Subscription.MonthlyUsageUSD,
+			MonthlyWindowStart: strings.TrimSpace(raw.Subscription.MonthlyWindowStart),
+			ExpiresAt:          strings.TrimSpace(raw.Subscription.ExpiresAt),
+		}
+		if ts, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(raw.Subscription.DailyWindowStart)); err == nil {
+			sub.DailyResetAt = ts.Add(24 * time.Hour).Format(time.RFC3339)
+		}
+		if ts, err := time.Parse(time.RFC3339Nano, sub.WeeklyWindowStart); err == nil {
+			sub.WeeklyResetAt = ts.Add(7 * 24 * time.Hour).Format(time.RFC3339)
+		}
+		if ts, err := time.Parse(time.RFC3339Nano, sub.MonthlyWindowStart); err == nil {
+			sub.MonthlyResetAt = ts.Add(30 * 24 * time.Hour).Format(time.RFC3339)
+		}
+		result.Subscription = sub
+	}
 	for _, m := range raw.ModelStats {
 		result.ModelStats = append(result.ModelStats, tokenModelStat{
 			Model:               m.Model,
@@ -329,8 +457,8 @@ func (t *tokenUsageService) fetchUsage(ctx context.Context, provider openClawPro
 	sort.Slice(result.DailyUsage, func(i, j int) bool {
 		return result.DailyUsage[i].Date > result.DailyUsage[j].Date
 	})
-	if len(result.DailyUsage) > 14 {
-		result.DailyUsage = result.DailyUsage[:14]
+	if len(result.DailyUsage) > 7 {
+		result.DailyUsage = result.DailyUsage[:7]
 	}
 
 	return result, nil
@@ -344,7 +472,36 @@ func (s *Server) handleListTokenProviders(w http.ResponseWriter, r *http.Request
 	if providers == nil {
 		providers = []string{}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"providers": providers})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"providers": providers,
+		"aliases":   s.tokenUsage.loadAliases(),
+	})
+}
+
+func (s *Server) handleSaveTokenProviderAliases(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.requireAdmin(w, r); !ok {
+		return
+	}
+	var req struct {
+		Aliases map[string]string `json:"aliases"`
+	}
+	if err := decodeJSON(w, r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, errors.New("请求格式错误"))
+		return
+	}
+	saved, err := s.tokenUsage.saveAliases(req.Aliases)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	providers := s.tokenUsage.providerNames()
+	if providers == nil {
+		providers = []string{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"providers": providers,
+		"aliases":   saved,
+	})
 }
 
 func (s *Server) handleTokenUsage(w http.ResponseWriter, r *http.Request) {
@@ -387,5 +544,16 @@ func (s *Server) handleTokenUsage(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadGateway, err)
 		return
 	}
+	aliases := s.tokenUsage.loadAliases()
+	labels := make(map[string]string, len(names))
+	for _, name := range names {
+		if alias := aliases[name]; alias != "" {
+			labels[name] = alias
+		} else {
+			labels[name] = name
+		}
+	}
+	result.ProviderLabels = labels
+	result.ProviderLabel = labels[selected.Name]
 	writeJSON(w, http.StatusOK, result)
 }

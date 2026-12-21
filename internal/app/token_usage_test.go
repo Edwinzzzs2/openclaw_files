@@ -43,9 +43,18 @@ func TestTokenUsagePermissionsAndParsing(t *testing.T) {
 		case "Bearer key-yybb":
 			_, _ = w.Write([]byte(`{
 				"isValid": true,
-				"status": "active",
-				"mode": "quota_limited",
-				"quota": {"limit": 50, "used": 10, "remaining": 40, "unit": "USD"},
+				"mode": "unrestricted",
+				"planName": "订阅分组-test",
+				"remaining": 24.5,
+				"unit": "USD",
+				"subscription": {
+					"weekly_limit_usd": 25,
+					"weekly_usage_usd": 0.5,
+					"weekly_window_start": "2026-12-20T02:00:00+08:00",
+					"monthly_limit_usd": 100,
+					"monthly_usage_usd": 1.2,
+					"expires_at": "2027-01-18T02:00:00+08:00"
+				},
 				"usage": {
 					"today": {"requests": 3, "total_tokens": 3000, "actual_cost": 0.4},
 					"total": {"requests": 30, "total_tokens": 30000, "actual_cost": 10.0}
@@ -157,7 +166,17 @@ func TestTokenUsagePermissionsAndParsing(t *testing.T) {
 		t.Fatalf("expected tokenUsageEnabled=true for yybb, got %#v", sess)
 	}
 
-	// yybb can query assigned provider sub2-yybb.
+	// Admin sets custom aliases.
+	res = doJSONRequest(t, handler, http.MethodPut, "/api/admin/token-providers/aliases", map[string]any{
+		"aliases": map[string]string{
+			"sub2-yybb": "YYBB 专属订阅",
+		},
+	}, adminCookies)
+	if res.Code != http.StatusOK {
+		t.Fatalf("save aliases status=%d body=%s", res.Code, res.Body.String())
+	}
+
+	// yybb can query assigned provider sub2-yybb and receives its alias.
 	res = doJSONRequest(t, handler, http.MethodGet, "/api/token-usage?provider=sub2-yybb", nil, yybbCookies)
 	if res.Code != http.StatusOK {
 		t.Fatalf("yybb token-usage status=%d body=%s", res.Code, res.Body.String())
@@ -166,8 +185,8 @@ func TestTokenUsagePermissionsAndParsing(t *testing.T) {
 	if err := json.Unmarshal(res.Body.Bytes(), &yybbUsage); err != nil {
 		t.Fatal(err)
 	}
-	if yybbUsage.Provider != "sub2-yybb" || yybbUsage.Quota == nil || yybbUsage.Quota.Remaining != 40 {
-		t.Fatalf("unexpected yybb usage: %+v", yybbUsage)
+	if yybbUsage.Provider != "sub2-yybb" || yybbUsage.ProviderLabel != "YYBB 专属订阅" || yybbUsage.Status != "active" || yybbUsage.Subscription == nil || yybbUsage.Subscription.WeeklyResetAt == "" || yybbUsage.Subscription.ExpiresAt == "" {
+		t.Fatalf("unexpected yybb subscription usage: %+v", yybbUsage)
 	}
 
 	// yybb is forbidden from querying unassigned provider sub2api.

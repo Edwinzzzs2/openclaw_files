@@ -44,7 +44,7 @@ func NewServer(config Config) (http.Handler, error) {
 	}
 	recent := newRecentStore(metadataDirectory, paths, config.MaxPreviewSize)
 	openclaw := newOpenClawController(config.OpenClawContainer, config.DockerSocketPath, config.HostMetricsURL)
-	tokenUsage := newTokenUsageService(config.StorageRoot)
+	tokenUsage := newTokenUsageService(config.StorageRoot, metadataDirectory)
 	server := &Server{
 		config:         config,
 		paths:          paths,
@@ -124,6 +124,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /api/admin/openclaw/status", s.handleOpenClawStatus)
 	mux.HandleFunc("POST /api/admin/openclaw/action", s.handleOpenClawAction)
 	mux.HandleFunc("GET /api/admin/token-providers", s.handleListTokenProviders)
+	mux.HandleFunc("PUT /api/admin/token-providers/aliases", s.handleSaveTokenProviderAliases)
 	mux.HandleFunc("GET /api/token-usage", s.handleTokenUsage)
 
 	mux.HandleFunc("GET /api/files", s.handleListFiles)

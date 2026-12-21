@@ -22,6 +22,7 @@ import {
   probeTransferEndpoint,
   renameSelection,
   runOpenClawAction,
+  saveTokenProviderAliases,
   session,
   updateUser,
 } from "./api.js";
@@ -42,6 +43,7 @@ const state = {
   openclawBusy: false,
   pendingOpenClawAction: "",
   availableTokenProviders: [],
+  tokenProviderAliases: {},
   selectedTokenProvider: "",
   tokenUsageData: null,
   tokenUsageBusy: false,
@@ -138,6 +140,7 @@ const elements = {
   openclawSubnav: document.querySelector("#openclaw-subnav"),
   openclawContainerPanel: document.querySelector("#openclaw-container-panel"),
   openclawUsagePanel: document.querySelector("#openclaw-usage-panel"),
+  editTokenAliasesButton: document.querySelector("#edit-token-aliases-button"),
   refreshOpenClawButton: document.querySelector("#refresh-openclaw-button"),
   openclawCard: document.querySelector("#openclaw-card"),
   openclawStatusText: document.querySelector("#openclaw-status-text"),
@@ -158,6 +161,7 @@ const elements = {
   tokenUsageError: document.querySelector("#token-usage-error"),
   tokenQuotaCard: document.querySelector("#token-quota-card"),
   tokenStatusText: document.querySelector("#token-status-text"),
+  tokenPlanBadge: document.querySelector("#token-plan-badge"),
   tokenProviderName: document.querySelector("#token-provider-name"),
   tokenQuotaMeta: document.querySelector("#token-quota-meta"),
   tokenQuotaBalanceLabel: document.querySelector("#token-quota-balance-label"),
@@ -165,6 +169,11 @@ const elements = {
   tokenQuotaDetail: document.querySelector("#token-quota-detail"),
   tokenQuotaProgress: document.querySelector("#token-quota-progress"),
   tokenQuotaFill: document.querySelector("#token-quota-fill"),
+  tokenSubWindows: document.querySelector("#token-sub-windows"),
+  tokenMetric1Label: document.querySelector("#token-metric-1-label"),
+  tokenMetric2Label: document.querySelector("#token-metric-2-label"),
+  tokenMetric3Label: document.querySelector("#token-metric-3-label"),
+  tokenMetric4Label: document.querySelector("#token-metric-4-label"),
   tokenTodayTokens: document.querySelector("#token-today-tokens"),
   tokenTodayTokensSub: document.querySelector("#token-today-tokens-sub"),
   tokenTodayCost: document.querySelector("#token-today-cost"),
@@ -173,11 +182,14 @@ const elements = {
   tokenTotalTokensSub: document.querySelector("#token-total-tokens-sub"),
   tokenTotalCost: document.querySelector("#token-total-cost"),
   tokenTotalRequests: document.querySelector("#token-total-requests"),
-  tokenModelCount: document.querySelector("#token-model-count"),
-  tokenModelList: document.querySelector("#token-model-list"),
   tokenDailyCount: document.querySelector("#token-daily-count"),
   tokenDailyList: document.querySelector("#token-daily-list"),
   tokenUsageUpdatedAt: document.querySelector("#token-usage-updated-at"),
+  tokenAliasDialog: document.querySelector("#token-alias-dialog"),
+  tokenAliasForm: document.querySelector("#token-alias-form"),
+  tokenAliasList: document.querySelector("#token-alias-list"),
+  tokenAliasError: document.querySelector("#token-alias-error"),
+  tokenAliasSubmitButton: document.querySelector("#token-alias-submit-button"),
   openclawConfirmDialog: document.querySelector("#openclaw-confirm-dialog"),
   openclawConfirmTitle: document.querySelector("#openclaw-confirm-title"),
   openclawConfirmSubtitle: document.querySelector("#openclaw-confirm-subtitle"),
@@ -268,6 +280,8 @@ function bindEvents() {
   elements.userRoleSelect.addEventListener("change", syncUserRoleFields);
   elements.userPickRootButton.addEventListener("click", openUserRootPicker);
   elements.confirmDeleteUserButton.addEventListener("click", confirmDeleteUser);
+  elements.editTokenAliasesButton.addEventListener("click", openTokenAliasDialog);
+  elements.tokenAliasForm.addEventListener("submit", handleSaveTokenAliases);
   elements.refreshOpenClawButton.addEventListener("click", handleOpenClawRefresh);
   elements.openclawSubnav.addEventListener("click", handleOpenClawSubTabClick);
   elements.tokenProviderTabs.addEventListener("click", handleTokenProviderClick);
@@ -590,6 +604,7 @@ function showLogin(message = "") {
   state.entries = [];
   state.users = [];
   state.availableTokenProviders = [];
+  state.tokenProviderAliases = {};
   state.selectedTokenProvider = "";
   state.tokenUsageData = null;
   state.openclawStatus = null;
@@ -1211,10 +1226,11 @@ async function refreshUsers() {
   try {
     const [response, providersResponse] = await Promise.all([
       listUsers(),
-      listTokenProviders().catch(() => ({ providers: [] })),
+      listTokenProviders().catch(() => ({ providers: [], aliases: {} })),
     ]);
     state.users = response.users || [];
     state.availableTokenProviders = providersResponse?.providers || [];
+    state.tokenProviderAliases = providersResponse?.aliases || {};
     renderUsers();
   } catch (error) {
     showToast("无法读取用户列表", error?.message || "请求失败");
@@ -1240,8 +1256,11 @@ function renderUsers() {
         statusTags.push('<span class="role-badge accent">小龙虾控制</span>');
       }
       if (Array.isArray(user.tokenProviders) && user.tokenProviders.length > 0) {
+        const providerTitles = user.tokenProviders
+          .map((name) => formatProviderLabel(name))
+          .join(", ");
         statusTags.push(
-          `<span class="role-badge accent" title="${escapeHTML(user.tokenProviders.join(", "))}">Token 用量 (${user.tokenProviders.length})</span>`,
+          `<span class="role-badge accent" title="${escapeHTML(providerTitles)}">Token 用量 (${user.tokenProviders.length})</span>`,
         );
       }
     }
@@ -1292,12 +1311,16 @@ function renderUserTokenProviderCheckboxes(selectedProviders = []) {
     elements.userTokenProvidersList.innerHTML = '<span class="field-hint">未在 openclaw.json 中检测到可用的 Token 账号。</span>';
     return;
   }
-  elements.userTokenProvidersList.innerHTML = all.map((name) => `
-    <label class="provider-checkbox-item">
-      <input type="checkbox" value="${escapeHTML(name)}"${selectedSet.has(name) ? " checked" : ""} />
-      <span>${escapeHTML(name)}</span>
-    </label>
-  `).join("");
+  elements.userTokenProvidersList.innerHTML = all.map((name) => {
+    const alias = state.tokenProviderAliases?.[name];
+    const display = alias && alias !== name ? `${alias} (${name})` : name;
+    return `
+      <label class="provider-checkbox-item">
+        <input type="checkbox" value="${escapeHTML(name)}"${selectedSet.has(name) ? " checked" : ""} />
+        <span>${escapeHTML(display)}</span>
+      </label>
+    `;
+  }).join("");
 }
 
 function selectedUserTokenProviders() {
@@ -2297,6 +2320,7 @@ function syncOpenClawSubView(shouldLoad = false) {
   });
   elements.openclawContainerPanel.hidden = !showContainer;
   elements.openclawUsagePanel.hidden = !showUsage;
+  elements.editTokenAliasesButton.hidden = !(showUsage && isAdmin());
 
   if (showUsage) {
     elements.openclawViewTitle.textContent = hasContainer ? "小龙虾" : "Token 用量";
@@ -2368,97 +2392,232 @@ async function refreshTokenUsage(provider = "", silent = false) {
   }
 }
 
+function formatProviderLabel(name, labelsMap = null) {
+  const fromMap = labelsMap?.[name];
+  if (fromMap) return fromMap;
+  const fromState = state.tokenProviderAliases?.[name];
+  if (fromState) return fromState;
+  return name;
+}
+
+async function openTokenAliasDialog() {
+  if (!isAdmin()) return;
+  elements.tokenAliasError.textContent = "";
+  elements.tokenAliasList.innerHTML = '<div class="loading-state">正在读取分组…</div>';
+  elements.tokenAliasDialog.showModal();
+  try {
+    const resp = await listTokenProviders();
+    const providers = resp?.providers || [];
+    const aliases = resp?.aliases || {};
+    state.availableTokenProviders = providers;
+    state.tokenProviderAliases = aliases;
+    if (!providers.length) {
+      elements.tokenAliasList.innerHTML = '<div class="empty-state compact"><span>未检测到可用的 sub2api 分组</span></div>';
+      return;
+    }
+    elements.tokenAliasList.innerHTML = providers.map((name) => `
+      <label class="field token-alias-row">
+        <span><code>${escapeHTML(name)}</code></span>
+        <input type="text" maxlength="48" data-alias-provider="${escapeHTML(name)}" value="${escapeHTML(aliases[name] || "")}" placeholder="留空则显示原名称（${escapeHTML(name)}）" />
+      </label>
+    `).join("");
+  } catch (error) {
+    elements.tokenAliasList.innerHTML = "";
+    elements.tokenAliasError.textContent = error?.message || "读取失败";
+  }
+}
+
+async function handleSaveTokenAliases(event) {
+  event.preventDefault();
+  elements.tokenAliasError.textContent = "";
+  const aliases = {};
+  elements.tokenAliasList.querySelectorAll("[data-alias-provider]").forEach((input) => {
+    const key = input.dataset.aliasProvider;
+    const val = input.value.trim();
+    if (key && val) aliases[key] = val;
+  });
+  elements.tokenAliasSubmitButton.disabled = true;
+  try {
+    const resp = await saveTokenProviderAliases(aliases);
+    state.tokenProviderAliases = resp?.aliases || {};
+    elements.tokenAliasDialog.close();
+    showToast("别名已保存", "用户端已同步显示新名称");
+    if (state.view === "openclaw" && state.openclawSubTab === "usage") {
+      await refreshTokenUsage(state.selectedTokenProvider, true);
+    }
+  } catch (error) {
+    elements.tokenAliasError.textContent = error?.message || "保存失败";
+  } finally {
+    elements.tokenAliasSubmitButton.disabled = false;
+  }
+}
+
 function renderTokenUsage(data) {
   if (!data) return;
   const providers = Array.isArray(data.providers) ? data.providers : [];
+  const labelsMap = data.providerLabels || {};
   if (providers.length > 1) {
     elements.tokenProviderTabs.hidden = false;
-    elements.tokenProviderTabs.innerHTML = providers.map((name) => `
-      <button class="provider-pill${name === data.provider ? " active" : ""}" type="button" data-token-provider="${escapeHTML(name)}">${escapeHTML(name)}</button>
-    `).join("");
+    elements.tokenProviderTabs.innerHTML = providers.map((name) => {
+      const label = formatProviderLabel(name, labelsMap);
+      const titleAttr = label !== name ? ` title="${escapeHTML(name)}"` : "";
+      return `<button class="provider-pill${name === data.provider ? " active" : ""}" type="button" data-token-provider="${escapeHTML(name)}"${titleAttr}>${escapeHTML(label)}</button>`;
+    }).join("");
   } else {
     elements.tokenProviderTabs.hidden = true;
     elements.tokenProviderTabs.innerHTML = "";
   }
 
-  const isActive = Boolean(data.isValid) && String(data.status || "").toLowerCase() === "active";
+  const isActive = Boolean(data.isValid) && (!data.status || String(data.status).toLowerCase() === "active");
   elements.tokenQuotaCard.dataset.state = isActive ? "running" : "error";
   elements.tokenStatusText.textContent = isActive ? "正常 · Active" : (data.status || "异常");
-  elements.tokenProviderName.textContent = data.provider || "sub2api";
+  const currentLabel = data.providerLabel || formatProviderLabel(data.provider || "sub2api", labelsMap);
+  elements.tokenProviderName.textContent = currentLabel;
+  elements.tokenProviderName.title = data.provider || "";
 
   const modeLabels = {
     quota_limited: "按额度计费",
+    unrestricted: "无限制模式",
     unlimited: "不限额度",
     subscription: "订阅模式",
   };
-  const metaParts = [modeLabels[data.mode] || data.mode || "sub2api"];
-  if (data.avgMs > 0 || data.averageDurationMs > 0) {
-    const avgSec = ((data.averageDurationMs || data.avgMs) / 1000).toFixed(1);
-    metaParts.push(`平均耗时 ${avgSec}s`);
+  const planText = data.planName || modeLabels[data.mode] || "";
+  if (planText) {
+    elements.tokenPlanBadge.textContent = planText;
+    elements.tokenPlanBadge.hidden = false;
+  } else {
+    elements.tokenPlanBadge.textContent = "";
+    elements.tokenPlanBadge.hidden = true;
+  }
+
+  const metaParts = [];
+  if (data.subscription?.expiresAt) {
+    metaParts.push(formatExpirySummary(data.subscription.expiresAt));
+  }
+  if (data.averageDurationMs > 0) {
+    metaParts.push(`平均耗时 ${(data.averageDurationMs / 1000).toFixed(1)}s`);
   }
   if (data.rpm > 0) {
     metaParts.push(`${data.rpm.toFixed(1)} RPM`);
   }
-  elements.tokenQuotaMeta.textContent = metaParts.join(" · ");
+  elements.tokenQuotaMeta.textContent = metaParts.join(" · ") || "sub2api 实时用量";
 
   const quota = data.quota;
-  if (quota && quota.limit > 0) {
-    const unit = quota.unit || "USD";
-    const pct = Math.max(0, Math.min(100, (quota.used / quota.limit) * 100));
-    elements.tokenQuotaBalanceLabel.textContent = `剩余额度 (${unit})`;
-    elements.tokenQuotaRemaining.textContent = formatUSD(quota.remaining);
-    elements.tokenQuotaDetail.textContent = `已用 ${formatUSD(quota.used)} / 总额 ${formatUSD(quota.limit)} (${pct.toFixed(1)}%)`;
-    elements.tokenQuotaProgress.hidden = false;
-    elements.tokenQuotaFill.style.width = `${pct.toFixed(1)}%`;
-    elements.tokenQuotaFill.dataset.level = pct >= 90 ? "high" : pct >= 70 ? "warn" : "normal";
-  } else {
-    elements.tokenQuotaBalanceLabel.textContent = "额度状态";
-    elements.tokenQuotaRemaining.textContent = "不限额";
-    elements.tokenQuotaDetail.textContent = quota?.used > 0 ? `已消费 ${formatUSD(quota.used)}` : "";
-    elements.tokenQuotaProgress.hidden = true;
-  }
-
+  const sub = data.subscription;
   const today = data.today || {};
   const total = data.total || {};
-  elements.tokenTodayTokens.textContent = formatTokens(today.totalTokens);
-  elements.tokenTodayTokensSub.textContent = `输入 ${formatTokens(today.inputTokens)} · 输出 ${formatTokens(today.outputTokens)}${today.cacheReadTokens > 0 ? ` · 缓存 ${formatTokens(today.cacheReadTokens)}` : ""}`;
-  elements.tokenTodayCost.textContent = formatUSD(today.actualCost || today.cost);
-  elements.tokenTodayRequests.textContent = `${formatCount(today.requests)} 次请求`;
+  const daily = Array.isArray(data.dailyUsage) ? data.dailyUsage : [];
+  const unit = quota?.unit || data.unit || "USD";
+  if (sub) {
+    elements.tokenQuotaProgress.hidden = true;
+    elements.tokenQuotaBalanceLabel.textContent = `当前周期剩余 (${unit})`;
+    const remainingVal = typeof data.remaining === "number"
+      ? data.remaining
+      : (sub.weeklyLimitUsd > 0 ? Math.max(0, sub.weeklyLimitUsd - sub.weeklyUsageUsd) : 0);
+    elements.tokenQuotaRemaining.textContent = formatUSD(remainingVal);
+    if (sub.expiresAt) {
+      elements.tokenQuotaDetail.textContent = formatExpiryDaysOnly(sub.expiresAt);
+    } else {
+      elements.tokenQuotaDetail.textContent = "";
+    }
+    const windows = [];
+    if (sub.dailyLimitUsd > 0) {
+      windows.push({
+        label: "每日",
+        used: sub.dailyUsageUsd || 0,
+        limit: sub.dailyLimitUsd,
+        resetAt: sub.dailyResetAt || "",
+      });
+    }
+    if (sub.weeklyLimitUsd > 0) {
+      windows.push({
+        label: "每周",
+        used: sub.weeklyUsageUsd || 0,
+        limit: sub.weeklyLimitUsd,
+        resetAt: sub.weeklyResetAt || "",
+      });
+    }
+    if (sub.monthlyLimitUsd > 0) {
+      windows.push({
+        label: "每月",
+        used: sub.monthlyUsageUsd || 0,
+        limit: sub.monthlyLimitUsd,
+        resetAt: sub.monthlyResetAt || "",
+      });
+    }
+    if (windows.length) {
+      elements.tokenSubWindows.hidden = false;
+      const clockSVG = '<svg class="token-reset-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7.5V12l3 2"/></svg>';
+      elements.tokenSubWindows.innerHTML = windows.map((w) => {
+        const pct = Math.max(0, Math.min(100, (w.used / w.limit) * 100));
+        const level = pct >= 90 ? "high" : pct >= 70 ? "warn" : "sub-ok";
+        const resetText = w.resetAt ? formatResetCountdown(w.resetAt) : "";
+        return `
+          <div class="token-sub-row">
+            <span class="token-sub-label">${escapeHTML(w.label)}</span>
+            <div class="token-sub-main">
+              <div class="token-sub-bar-line">
+                <div class="token-quota-progress token-sub-bar">
+                  <span data-bar-width="${pct.toFixed(1)}" data-level="${level}"></span>
+                </div>
+                <strong class="token-sub-amount">${formatUSD(w.used)} <span>/ ${formatUSD(w.limit)}</span></strong>
+              </div>
+              ${resetText ? `<div class="token-sub-reset">${clockSVG}<span>${escapeHTML(resetText)}</span></div>` : ""}
+            </div>
+          </div>
+        `;
+      }).join("");
+      applyBarWidths(elements.tokenSubWindows);
+    } else {
+      elements.tokenSubWindows.hidden = true;
+      elements.tokenSubWindows.innerHTML = "";
+    }
 
-  elements.tokenTotalTokens.textContent = formatTokens(total.totalTokens);
-  elements.tokenTotalTokensSub.textContent = `输入 ${formatTokens(total.inputTokens)} · 输出 ${formatTokens(total.outputTokens)}${total.cacheReadTokens > 0 ? ` · 缓存 ${formatTokens(total.cacheReadTokens)}` : ""}`;
-  elements.tokenTotalCost.textContent = formatUSD(total.actualCost || total.cost);
-  elements.tokenTotalRequests.textContent = `${formatCount(total.requests)} 次请求`;
+    elements.tokenMetric1Label.textContent = "今日费用";
+    elements.tokenTodayCost.textContent = formatUSD(today.actualCost || today.cost);
+    elements.tokenTodayRequests.textContent = `${formatCount(today.requests)} 次请求`;
 
-  const models = Array.isArray(data.modelStats) ? data.modelStats : [];
-  elements.tokenModelCount.textContent = models.length ? `${models.length} 个模型` : "";
-  if (!models.length) {
-    elements.tokenModelList.innerHTML = '<div class="empty-state compact"><span>暂无模型用量数据</span></div>';
+    elements.tokenMetric2Label.textContent = "今日 Token";
+    elements.tokenTodayTokens.textContent = formatTokens(today.totalTokens);
+    elements.tokenTodayTokensSub.textContent = `输入 ${formatTokens(today.inputTokens)} · 输出 ${formatTokens(today.outputTokens)}${today.cacheReadTokens > 0 ? ` · 缓存 ${formatTokens(today.cacheReadTokens)}` : ""}`;
+
+    elements.tokenMetric3Label.textContent = "累计费用";
+    elements.tokenTotalCost.textContent = formatUSD(total.actualCost || total.cost);
+    elements.tokenTotalRequests.textContent = `${formatCount(total.requests)} 次请求`;
+
+    elements.tokenMetric4Label.textContent = "累计 Token";
+    elements.tokenTotalTokens.textContent = formatTokens(total.totalTokens);
+    elements.tokenTotalTokensSub.textContent = `输入 ${formatTokens(total.inputTokens)} · 输出 ${formatTokens(total.outputTokens)}${total.cacheReadTokens > 0 ? ` · 缓存 ${formatTokens(total.cacheReadTokens)}` : ""}`;
   } else {
-    const maxModelValue = Math.max(
-      ...models.map((m) => (m.actualCost > 0 ? m.actualCost : m.totalTokens)),
-      1,
-    );
-    elements.tokenModelList.innerHTML = models.map((m) => {
-      const value = m.actualCost > 0 ? m.actualCost : m.totalTokens;
-      const width = Math.max(3, Math.min(100, (value / maxModelValue) * 100));
-      return `
-        <div class="token-stat-row">
-          <div class="token-stat-top">
-            <strong class="token-stat-name" title="${escapeHTML(m.model)}">${escapeHTML(m.model)}</strong>
-            <span class="token-stat-cost">${formatUSD(m.actualCost)}</span>
-          </div>
-          <div class="token-stat-bar"><span style="width:${width.toFixed(1)}%"></span></div>
-          <div class="token-stat-meta">
-            <span>${formatTokens(m.totalTokens)} tokens</span>
-            <span>${formatCount(m.requests)} 次请求</span>
-          </div>
-        </div>
-      `;
-    }).join("");
+    // Non-subscription accounts: highlight today's spend in the hero card,
+    // and highlight this week / last 7 days / cumulative spend below.
+    elements.tokenSubWindows.hidden = true;
+    elements.tokenSubWindows.innerHTML = "";
+    elements.tokenQuotaProgress.hidden = true;
+    elements.tokenQuotaBalanceLabel.textContent = `今日费用 (${unit})`;
+    elements.tokenQuotaRemaining.textContent = formatUSD(today.actualCost || today.cost);
+    elements.tokenQuotaDetail.textContent = `${formatCount(today.requests)} 次请求 · ${formatTokens(today.totalTokens)} tokens`;
+
+    const thisWeek = summarizeWeekUsage(daily);
+    const last7Days = summarizeDailyUsage(daily);
+
+    elements.tokenMetric1Label.textContent = "本周已用";
+    elements.tokenTodayCost.textContent = formatUSD(thisWeek.cost);
+    elements.tokenTodayRequests.textContent = `${formatCount(thisWeek.requests)} 次请求 · ${formatTokens(thisWeek.tokens)} tokens`;
+
+    elements.tokenMetric2Label.textContent = "近 7 天已用";
+    elements.tokenTodayTokens.textContent = formatUSD(last7Days.cost);
+    elements.tokenTodayTokensSub.textContent = `${formatCount(last7Days.requests)} 次请求 · ${formatTokens(last7Days.tokens)} tokens`;
+
+    elements.tokenMetric3Label.textContent = "今日 Token";
+    elements.tokenTotalCost.textContent = formatTokens(today.totalTokens);
+    elements.tokenTotalRequests.textContent = `输入 ${formatTokens(today.inputTokens)} · 输出 ${formatTokens(today.outputTokens)}${today.cacheReadTokens > 0 ? ` · 缓存 ${formatTokens(today.cacheReadTokens)}` : ""}`;
+
+    elements.tokenMetric4Label.textContent = "累计已用";
+    elements.tokenTotalTokens.textContent = formatUSD(total.actualCost || total.cost);
+    elements.tokenTotalTokensSub.textContent = `${formatCount(total.requests)} 次请求 · ${formatTokens(total.totalTokens)} tokens`;
   }
 
-  const daily = Array.isArray(data.dailyUsage) ? data.dailyUsage : [];
   elements.tokenDailyCount.textContent = daily.length ? `最近 ${daily.length} 天` : "";
   if (!daily.length) {
     elements.tokenDailyList.innerHTML = '<div class="empty-state compact"><span>暂无每日用量记录</span></div>';
@@ -2476,7 +2635,7 @@ function renderTokenUsage(data) {
             <strong class="token-stat-name">${escapeHTML(d.date)}</strong>
             <span class="token-stat-cost">${formatUSD(d.actualCost)}</span>
           </div>
-          <div class="token-stat-bar"><span style="width:${width.toFixed(1)}%"></span></div>
+          <div class="token-stat-bar"><span data-bar-width="${width.toFixed(1)}"></span></div>
           <div class="token-stat-meta">
             <span>${formatTokens(d.totalTokens)} tokens</span>
             <span>${formatCount(d.requests)} 次请求</span>
@@ -2484,6 +2643,7 @@ function renderTokenUsage(data) {
         </div>
       `;
     }).join("");
+    applyBarWidths(elements.tokenDailyList);
   }
 
   const checkedTime = data.checkedAt
@@ -2492,6 +2652,62 @@ function renderTokenUsage(data) {
   elements.tokenUsageUpdatedAt.textContent = checkedTime
     ? `数据来源 sub2api · 上次查询 ${checkedTime}`
     : "数据来源 sub2api";
+}
+
+function summarizeDailyUsage(daily) {
+  return (daily || []).reduce(
+    (acc, item) => ({
+      cost: acc.cost + (Number(item.actualCost) || 0),
+      tokens: acc.tokens + (Number(item.totalTokens) || 0),
+      requests: acc.requests + (Number(item.requests) || 0),
+    }),
+    { cost: 0, tokens: 0, requests: 0 },
+  );
+}
+
+function summarizeWeekUsage(daily) {
+  const now = new Date();
+  const dayOfWeek = (now.getDay() + 6) % 7; // Monday = 0
+  const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - dayOfWeek);
+  const pad = (n) => String(n).padStart(2, "0");
+  const mondayKey = `${monday.getFullYear()}-${pad(monday.getMonth() + 1)}-${pad(monday.getDate())}`;
+  const filtered = (daily || []).filter((item) => String(item.date || "") >= mondayKey);
+  return summarizeDailyUsage(filtered);
+}
+
+function applyBarWidths(container) {
+  container.querySelectorAll("[data-bar-width]").forEach((bar) => {
+    bar.style.width = `${bar.dataset.barWidth}%`;
+  });
+}
+
+function formatResetCountdown(isoTime) {
+  const target = new Date(isoTime).getTime();
+  if (!Number.isFinite(target)) return "";
+  const diffMs = target - Date.now();
+  if (diffMs <= 0) return "即将重置";
+  const totalMinutes = Math.floor(diffMs / 60_000);
+  const days = Math.floor(totalMinutes / (24 * 60));
+  const hours = Math.floor((totalMinutes % (24 * 60)) / 60);
+  const minutes = totalMinutes % 60;
+  if (days > 0) return `${days} 天 ${hours} 小时后重置`;
+  if (hours > 0) return `${hours} 小时 ${minutes} 分钟后重置`;
+  return `${Math.max(1, minutes)} 分钟后重置`;
+}
+
+function formatExpirySummary(isoTime) {
+  const target = new Date(isoTime);
+  if (Number.isNaN(target.getTime())) return "";
+  const pad = (n) => String(n).padStart(2, "0");
+  return `到期 ${target.getFullYear()}/${pad(target.getMonth() + 1)}/${pad(target.getDate())} ${pad(target.getHours())}:${pad(target.getMinutes())}`;
+}
+
+function formatExpiryDaysOnly(isoTime) {
+  const target = new Date(isoTime);
+  if (Number.isNaN(target.getTime())) return "";
+  const diffDays = Math.ceil((target.getTime() - Date.now()) / 86_400_000);
+  if (diffDays <= 0) return "已到期";
+  return `剩余 ${diffDays} 天`;
 }
 
 function formatTokens(value) {
