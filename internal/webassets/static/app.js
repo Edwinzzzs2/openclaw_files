@@ -123,18 +123,6 @@ const elements = {
   deleteUserDialog: document.querySelector("#delete-user-dialog"),
   deleteUserSummary: document.querySelector("#delete-user-summary"),
   confirmDeleteUserButton: document.querySelector("#confirm-delete-user-button"),
-  mobileMoreButton: document.querySelector("#mobile-more-button"),
-  moreSheetDialog: document.querySelector("#more-sheet-dialog"),
-  moreUserAvatar: document.querySelector("#more-user-avatar"),
-  moreUserName: document.querySelector("#more-user-name"),
-  moreUserRole: document.querySelector("#more-user-role"),
-  moreOpenClawButton: document.querySelector("#more-openclaw-button"),
-  moreOpenClawSummary: document.querySelector("#more-openclaw-summary"),
-  moreOpenClawDot: document.querySelector("#more-openclaw-dot"),
-  moreUsersButton: document.querySelector("#more-users-button"),
-  moreThemeButton: document.querySelector("#more-theme-button"),
-  moreThemeLabel: document.querySelector("#more-theme-label"),
-  moreLogoutButton: document.querySelector("#more-logout-button"),
   refreshOpenClawButton: document.querySelector("#refresh-openclaw-button"),
   openclawCard: document.querySelector("#openclaw-card"),
   openclawStatusText: document.querySelector("#openclaw-status-text"),
@@ -240,28 +228,6 @@ function bindEvents() {
   elements.userRoleSelect.addEventListener("change", syncUserRoleFields);
   elements.userPickRootButton.addEventListener("click", openUserRootPicker);
   elements.confirmDeleteUserButton.addEventListener("click", confirmDeleteUser);
-  elements.mobileMoreButton.addEventListener("click", openMoreSheet);
-  elements.moreSheetDialog.addEventListener("click", (event) => {
-    if (event.target === elements.moreSheetDialog) {
-      elements.moreSheetDialog.close();
-    }
-  });
-  elements.moreOpenClawButton.addEventListener("click", () => {
-    elements.moreSheetDialog.close();
-    switchView("openclaw");
-  });
-  elements.moreUsersButton.addEventListener("click", () => {
-    elements.moreSheetDialog.close();
-    switchView("users");
-  });
-  elements.moreThemeButton.addEventListener("click", () => {
-    toggleTheme();
-    updateMoreThemeLabel();
-  });
-  elements.moreLogoutButton.addEventListener("click", () => {
-    elements.moreSheetDialog.close();
-    void handleLogout();
-  });
   elements.refreshOpenClawButton.addEventListener("click", () => refreshOpenClawStatus(false));
   elements.openclawPowerSwitch.addEventListener("change", handleOpenClawSwitch);
   elements.openclawRestartButton.addEventListener("click", handleOpenClawRestart);
@@ -448,16 +414,10 @@ function applyUserState(user, openclawEnabled = false) {
       ? `当前用户: ${state.user.username}\n根目录: ${state.user.serverRootPath}`
       : `当前用户: ${state.user.username}`;
     elements.currentUserBadge.hidden = false;
-    elements.moreUserAvatar.textContent = state.user.username.slice(0, 1).toUpperCase();
-    elements.moreUserName.textContent = state.user.username;
-    const roleLabel = admin ? "管理员" : "普通用户";
-    const rootLabel = state.user.rootPath ? `/${state.user.rootPath}` : "/";
-    elements.moreUserRole.textContent = `${roleLabel} · ${rootLabel}`;
   } else {
     elements.currentUserBadge.textContent = "";
     elements.currentUserBadge.hidden = true;
   }
-  updateMoreThemeLabel();
 }
 
 async function enterApplication(user = null, openclawEnabled = false) {
@@ -567,7 +527,6 @@ function renderTransferStatus(route) {
 
 function showLogin(message = "") {
   stopOpenClawPolling();
-  if (elements.moreSheetDialog?.open) elements.moreSheetDialog.close();
   applyUserState(null, false);
   state.currentPath = "";
   state.uploadTarget = "";
@@ -597,10 +556,6 @@ function switchView(view, updateHash = true) {
   document.querySelectorAll("[data-view]").forEach((button) => {
     button.classList.toggle("active", button.dataset.view === view);
   });
-  elements.mobileMoreButton.classList.toggle(
-    "active",
-    view === "users" || view === "openclaw",
-  );
   elements.searchWrap.hidden = view !== "files";
   if (updateHash && location.hash !== `#${view}`) {
     history.replaceState(null, "", `#${view}`);
@@ -2029,7 +1984,6 @@ function applyTheme(theme) {
   localStorage.setItem("clawfiles-theme", theme);
   const themeColor = document.querySelector('meta[name="theme-color"]');
   themeColor.content = theme === "dark" ? "#000000" : "#f5f5f7";
-  updateMoreThemeLabel();
 }
 
 function uploadStatusText(item) {
@@ -2224,20 +2178,6 @@ function escapeHTML(value) {
     .replaceAll("'", "&#039;");
 }
 
-function openMoreSheet() {
-  updateMoreThemeLabel();
-  elements.moreSheetDialog.showModal();
-  if (canControlOpenClaw()) {
-    void refreshOpenClawStatus(true);
-  }
-}
-
-function updateMoreThemeLabel() {
-  if (!elements.moreThemeLabel) return;
-  const isDark = elements.root.dataset.theme === "dark";
-  elements.moreThemeLabel.textContent = isDark ? "当前：深色模式（点击切换浅色）" : "当前：浅色模式（点击切换深色）";
-}
-
 function startOpenClawPolling() {
   stopOpenClawPolling();
   if (!canControlOpenClaw()) return;
@@ -2359,12 +2299,6 @@ function renderOpenClawStatus(status) {
   elements.openclawUpdatedAt.textContent = checkedTime
     ? `每 5 秒自动刷新 · 上次更新 ${checkedTime}`
     : "每 5 秒自动刷新";
-
-  if (elements.moreOpenClawSummary && elements.moreOpenClawDot) {
-    elements.moreOpenClawSummary.textContent = `${statusLabel} · ${status.container || "OpenClaw"}`;
-    elements.moreOpenClawDot.dataset.state = visualState;
-    elements.moreOpenClawDot.hidden = false;
-  }
 }
 
 function handleOpenClawSwitch() {

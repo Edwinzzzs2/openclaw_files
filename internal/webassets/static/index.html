@@ -61,7 +61,10 @@
         </label>
         <span class="user-badge" id="current-user-badge" hidden></span>
         <button class="icon-button" id="theme-button" type="button" aria-label="切换主题">◐</button>
-        <button class="text-button" id="logout-button" type="button">退出</button>
+        <button class="text-button logout-button" id="logout-button" type="button" aria-label="退出登录" title="退出登录">
+          <svg class="logout-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5M21 12H9"/></svg>
+          <span>退出</span>
+        </button>
       </div>
     </header>
 
@@ -295,9 +298,13 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 6.5V3.75M4.5 3.75h2.75M4.5 3.75l2.4 2.4A8 8 0 1 1 4 12"/><path d="M12 7.5V12l3 2"/></svg>
         <span>最近</span>
       </button>
-      <button type="button" id="mobile-more-button" aria-haspopup="dialog">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5.5" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="18.5" cy="12" r="1.5" fill="currentColor" stroke="none"/></svg>
-        <span>更多</span>
+      <button type="button" data-view="openclaw" data-openclaw-only hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="14" rx="3"/><path d="M8 20h8M12 18v2"/><path d="M7.5 11.5h2.5l1.5-3 2 6 1.5-3h1.5"/></svg>
+        <span>小龙虾</span>
+      </button>
+      <button type="button" data-view="users" data-admin-only hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+        <span>权限</span>
       </button>
     </nav>
   </div>
@@ -495,63 +502,6 @@
       <button class="button" type="button" data-close-dialog="openclaw-confirm-dialog">取消</button>
       <button class="button primary" id="openclaw-confirm-button" type="button">确认</button>
     </footer>
-  </dialog>
-
-  <dialog class="dialog more-sheet" id="more-sheet-dialog" aria-label="更多菜单">
-    <div class="more-sheet-handle" aria-hidden="true"></div>
-    <header class="dialog-header more-sheet-header">
-      <div class="more-user-card">
-        <span class="more-user-avatar" id="more-user-avatar" aria-hidden="true">A</span>
-        <div class="more-user-meta">
-          <strong id="more-user-name">admin</strong>
-          <span id="more-user-role">管理员 · /</span>
-        </div>
-      </div>
-      <button class="icon-button" type="button" data-close-dialog="more-sheet-dialog" aria-label="关闭">×</button>
-    </header>
-    <div class="more-sheet-body">
-      <div class="more-menu-group">
-        <button class="more-menu-item" id="more-openclaw-button" type="button" data-openclaw-only hidden>
-          <span class="more-menu-icon accent" aria-hidden="true">
-            <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="14" rx="3"/><path d="M8 20h8M12 18v2"/><path d="M7.5 11.5h2.5l1.5-3 2 6 1.5-3h1.5"/></svg>
-          </span>
-          <span class="more-menu-copy">
-            <strong>小龙虾状态</strong>
-            <small id="more-openclaw-summary">查看运行状态与重启</small>
-          </span>
-          <span class="more-status-dot" id="more-openclaw-dot" hidden></span>
-        </button>
-        <button class="more-menu-item" id="more-users-button" type="button" data-admin-only hidden>
-          <span class="more-menu-icon" aria-hidden="true">
-            <svg viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
-          </span>
-          <span class="more-menu-copy">
-            <strong>权限管理</strong>
-            <small>管理登录用户与独立根目录</small>
-          </span>
-        </button>
-        <button class="more-menu-item" id="more-theme-button" type="button">
-          <span class="more-menu-icon" aria-hidden="true">
-            <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18V3Z" fill="currentColor" stroke="none"/></svg>
-          </span>
-          <span class="more-menu-copy">
-            <strong>外观主题</strong>
-            <small id="more-theme-label">切换浅色 / 深色模式</small>
-          </span>
-        </button>
-      </div>
-      <div class="more-menu-group">
-        <button class="more-menu-item danger" id="more-logout-button" type="button">
-          <span class="more-menu-icon danger" aria-hidden="true">
-            <svg viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5M21 12H9"/></svg>
-          </span>
-          <span class="more-menu-copy">
-            <strong>退出登录</strong>
-            <small>切换其他账号或锁定当前设备</small>
-          </span>
-        </button>
-      </div>
-    </div>
   </dialog>
 
   <aside class="toast" id="toast" role="status" aria-live="polite">

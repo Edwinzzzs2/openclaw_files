@@ -1828,8 +1828,28 @@ code {
   }
 
   .desktop-nav,
-  .search-wrap,
-  #logout-button {
+  .search-wrap {
+    display: none;
+  }
+
+  .logout-button {
+    width: 34px;
+    height: 34px;
+    padding: 0;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: var(--surface);
+    color: var(--text-2);
+    display: inline-grid;
+    place-items: center;
+  }
+
+  .logout-button:hover {
+    border-color: var(--line-strong);
+    color: var(--danger);
+  }
+
+  .logout-button > span {
     display: none;
   }
 
@@ -2866,7 +2886,23 @@ code {
   white-space: nowrap;
 }
 
-.more-status-dot,
+.logout-icon {
+  display: none;
+  width: 17px;
+  height: 17px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+@media (max-width: 760px) {
+  .logout-icon {
+    display: block;
+  }
+}
+
 .openclaw-dot {
   width: 9px;
   height: 9px;
