@@ -243,6 +243,9 @@ func (s *Server) securityHeaders(next http.Handler) http.Handler {
 		}
 		if s.transfer.enabled() {
 			connectSource += " https://" + s.config.STUNTransferDomain + ":*"
+			for _, shardDomain := range s.transfer.shardDomains() {
+				connectSource += " https://" + shardDomain + ":*"
+			}
 		}
 		w.Header().Set("Content-Security-Policy",
 			"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; frame-src 'self'; connect-src "+connectSource+"; object-src 'none'; base-uri 'none'; form-action 'self'")

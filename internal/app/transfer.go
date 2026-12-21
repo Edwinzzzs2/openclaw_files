@@ -21,6 +21,7 @@ const (
 	transferStateFileName = "stun.json"
 	uploadTokenLifetime   = uploadExpiry
 	contentTokenLifetime  = 5 * time.Minute
+	stunShardCount        = 4
 )
 
 type transferState struct {
@@ -78,6 +79,21 @@ func (t *transferManager) enabled() bool {
 	return t != nil && t.domain != "" && t.webhookToken != "" && len(t.signingKey) > 0
 }
 
+func (t *transferManager) shardDomains() []string {
+	if !t.enabled() {
+		return nil
+	}
+	prefix, rest, ok := strings.Cut(t.domain, ".")
+	if !ok || prefix == "" || !strings.Contains(rest, ".") {
+		return nil
+	}
+	domains := make([]string, 0, stunShardCount)
+	for i := 1; i <= stunShardCount; i++ {
+		domains = append(domains, fmt.Sprintf("%s-%d.%s", prefix, i, rest))
+	}
+	return domains
+}
+
 func (t *transferManager) snapshot() (transferState, string) {
 	if !t.enabled() {
 		return transferState{}, ""
@@ -88,6 +104,22 @@ func (t *transferManager) snapshot() (transferState, string) {
 		return transferState{}, ""
 	}
 	return t.state, fmt.Sprintf("https://%s:%d", t.domain, t.state.Port)
+}
+
+func (t *transferManager) snapshotWithShards() (transferState, string, []string) {
+	state, endpoint := t.snapshot()
+	if endpoint == "" || state.Port == 0 {
+		return state, endpoint, nil
+	}
+	domains := t.shardDomains()
+	if len(domains) == 0 {
+		return state, endpoint, nil
+	}
+	shards := make([]string, 0, len(domains))
+	for _, d := range domains {
+		shards = append(shards, fmt.Sprintf("https://%s:%d", d, state.Port))
+	}
+	return state, endpoint, shards
 }
 
 func (t *transferManager) signToken(kind, resource, username, rootPath string, lifetime time.Duration) string {
@@ -251,14 +283,18 @@ func (s *Server) handleSTUNWebhook(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleGetTransfer(w http.ResponseWriter, _ *http.Request) {
-	state, endpoint := s.transfer.snapshot()
+	state, endpoint, shards := s.transfer.snapshotWithShards()
+	if shards == nil {
+		shards = []string{}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"enabled":     s.transfer.enabled(),
-		"available":   s.config.LANTransferOrigin != "" || endpoint != "",
-		"lanBaseUrl":  s.config.LANTransferOrigin,
-		"stunBaseUrl": endpoint,
-		"baseUrl":     endpoint,
-		"updatedAt":   state.UpdatedAt,
+		"enabled":           s.transfer.enabled(),
+		"available":         s.config.LANTransferOrigin != "" || endpoint != "",
+		"lanBaseUrl":        s.config.LANTransferOrigin,
+		"stunBaseUrl":       endpoint,
+		"stunShardBaseUrls": shards,
+		"baseUrl":           endpoint,
+		"updatedAt":         state.UpdatedAt,
 	})
 }
 

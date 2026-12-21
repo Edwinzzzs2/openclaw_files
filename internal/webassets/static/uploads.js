@@ -10,14 +10,19 @@ import {
 
 const IOS_DEVICE = isIOSDevice();
 const MAX_CONCURRENT_UPLOADS = IOS_DEVICE ? 1 : 2;
-const CHUNK_CONCURRENCY = 6;
-const DESKTOP_CHUNK_SIZE = 8 * 1024 * 1024;
-const IOS_CHUNK_SIZE = 4 * 1024 * 1024;
-const TARGET_CHUNK_SIZE = IOS_DEVICE ? IOS_CHUNK_SIZE : DESKTOP_CHUNK_SIZE;
+const LAN_CHUNK_CONCURRENCY = IOS_DEVICE ? 4 : 6;
+const STUN_DEFAULT_CONCURRENCY = 3;
+const STABLE_CHUNK_CONCURRENCY = 2;
+const LAN_DESKTOP_CHUNK_SIZE = 8 * 1024 * 1024;
+const LAN_IOS_CHUNK_SIZE = 4 * 1024 * 1024;
+const WAN_CHUNK_SIZE = 2 * 1024 * 1024;
+const TARGET_CHUNK_SIZE = IOS_DEVICE ? LAN_IOS_CHUNK_SIZE : LAN_DESKTOP_CHUNK_SIZE;
 const MIN_CHUNK_SIZE = 256 * 1024;
 const LAN_PROBE_TIMEOUT = 1500;
+const STUN_SHARD_PROBE_TIMEOUT = 2500;
 const LAN_PROBE_SUCCESS_CACHE = 30_000;
 const LAN_PROBE_FAILURE_CACHE = 10_000;
+const STUN_SHARD_CACHE = 60_000;
 const TRANSFER_DISCOVERY_TIMEOUT = 4000;
 const SPEED_WINDOW_MS = 2000;
 const RETRY_DELAYS = [800, 2000, 4500];
@@ -35,6 +40,10 @@ export class UploadQueue extends EventTarget {
     this.lanProbeAvailable = false;
     this.lanProbeCheckedAt = 0;
     this.lanProbePromise = null;
+    this.stunShardProbeEndpoint = "";
+    this.stunShardAvailable = false;
+    this.stunShardCheckedAt = 0;
+    this.stunShardPromise = null;
   }
 
   addFiles(files, directory) {
@@ -48,11 +57,13 @@ export class UploadQueue extends EventTarget {
         inflightBytes: 0,
         inflightMap: new Map(),
         speedSamples: [],
-        chunkSize: TARGET_CHUNK_SIZE,
+        chunkSize: WAN_CHUNK_SIZE,
         transferToken: "",
         transferEndpoint: "",
         lanEndpoint: "",
         stunEndpoint: "",
+        stunShardEndpoints: [],
+        stunActiveEndpoints: [],
         route: "stable",
         routeAdvancePromise: null,
         status: "queued",
@@ -197,12 +208,14 @@ export class UploadQueue extends EventTarget {
     let status = await this.restoreOrCreate(item);
     item.remoteID = status.id;
     item.offset = status.uploadedBytes ?? status.offset ?? 0;
-    item.chunkSize = Math.max(
-      MIN_CHUNK_SIZE,
-      Math.min(status.chunkSize || TARGET_CHUNK_SIZE, TARGET_CHUNK_SIZE),
-    );
     item.transferToken = status.transferToken || "";
     await this.selectInitialTransferRoute(item);
+    const serverMaxChunk = status.chunkSize || TARGET_CHUNK_SIZE;
+    const preferredChunk = item.route === "lan" ? TARGET_CHUNK_SIZE : WAN_CHUNK_SIZE;
+    item.chunkSize = Math.max(
+      MIN_CHUNK_SIZE,
+      Math.min(serverMaxChunk, preferredChunk),
+    );
     this.notify();
     if (status.completed) {
       this.finish(item, status.file);
@@ -226,9 +239,10 @@ export class UploadQueue extends EventTarget {
     let nextIndex = 0;
     let completedFile = null;
     let fatalError = null;
-    const workerCount = Math.min(CHUNK_CONCURRENCY, pendingChunks.length);
+    const targetConcurrency = this.concurrencyForItem(item);
+    const workerCount = Math.min(targetConcurrency, pendingChunks.length);
 
-    const worker = async () => {
+    const worker = async (workerIndex) => {
       while (!fatalError && !completedFile) {
         if (item.status !== "uploading" && item.status !== "retrying") return;
         const index = nextIndex++;
@@ -244,7 +258,7 @@ export class UploadQueue extends EventTarget {
           return;
         }
         try {
-          const response = await this.sendPartWithRetry(item, part.start, chunk, partLength, partKey);
+          const response = await this.sendPartWithRetry(item, part.start, chunk, partLength, partKey, workerIndex);
           item.inflightMap.delete(partKey);
           this.recalculateInflight(item);
           const confirmed = response.uploadedBytes ?? response.offset ?? (item.offset + partLength);
@@ -276,7 +290,7 @@ export class UploadQueue extends EventTarget {
       }
     };
 
-    await Promise.all(Array.from({ length: workerCount }, () => worker()));
+    await Promise.all(Array.from({ length: workerCount }, (_, idx) => worker(idx)));
 
     if (completedFile) {
       this.finish(item, completedFile);
@@ -347,6 +361,26 @@ export class UploadQueue extends EventTarget {
     return status;
   }
 
+  concurrencyForItem(item) {
+    if (item.route === "lan") {
+      return LAN_CHUNK_CONCURRENCY;
+    }
+    if (item.route === "stun") {
+      if (item.stunActiveEndpoints?.length > 1) {
+        return item.stunActiveEndpoints.length;
+      }
+      return STUN_DEFAULT_CONCURRENCY;
+    }
+    return STABLE_CHUNK_CONCURRENCY;
+  }
+
+  endpointForWorker(item, workerIndex = 0) {
+    if (item.route === "stun" && item.stunActiveEndpoints?.length > 0) {
+      return item.stunActiveEndpoints[workerIndex % item.stunActiveEndpoints.length];
+    }
+    return item.transferEndpoint;
+  }
+
   async refreshTransferPlan(item) {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), TRANSFER_DISCOVERY_TIMEOUT);
@@ -356,6 +390,9 @@ export class UploadQueue extends EventTarget {
       item.stunEndpoint = normalizeEndpoint(
         transfer.stunBaseUrl || transfer.baseUrl,
       );
+      item.stunShardEndpoints = Array.isArray(transfer.stunShardBaseUrls)
+        ? transfer.stunShardBaseUrls.map(normalizeEndpoint).filter(Boolean)
+        : [];
       return true;
     } catch {
       return false;
@@ -375,14 +412,68 @@ export class UploadQueue extends EventTarget {
       item.transferToken &&
       await this.probeLANEndpoint(item)
     ) {
+      item.stunActiveEndpoints = [];
       this.setTransferRoute(item, "lan", item.lanEndpoint);
       return;
     }
     if (item.stunEndpoint && item.transferToken) {
+      if (
+        item.stunShardEndpoints?.length > 1 &&
+        await this.probeSTUNShards(item)
+      ) {
+        item.stunActiveEndpoints = item.stunShardEndpoints;
+      } else {
+        item.stunActiveEndpoints = [item.stunEndpoint];
+      }
       this.setTransferRoute(item, "stun", item.stunEndpoint);
       return;
     }
+    item.stunActiveEndpoints = [];
     this.setTransferRoute(item, "stable", "");
+  }
+
+  async probeSTUNShards(item) {
+    const firstShard = item.stunShardEndpoints?.[0] || "";
+    if (!firstShard) return false;
+    if (
+      firstShard === this.stunShardProbeEndpoint &&
+      this.stunShardCheckedAt > 0 &&
+      Date.now() - this.stunShardCheckedAt < STUN_SHARD_CACHE
+    ) {
+      return this.stunShardAvailable;
+    }
+    if (firstShard === this.stunShardProbeEndpoint && this.stunShardPromise) {
+      return this.stunShardPromise;
+    }
+    const probe = (async () => {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), STUN_SHARD_PROBE_TIMEOUT);
+      try {
+        await probeUploadEndpoint(
+          item.remoteID,
+          firstShard,
+          item.transferToken,
+          controller.signal,
+        );
+        return true;
+      } catch {
+        return false;
+      } finally {
+        clearTimeout(timeout);
+      }
+    })();
+    this.stunShardProbeEndpoint = firstShard;
+    this.stunShardPromise = probe;
+    try {
+      const available = await probe;
+      if (this.stunShardProbeEndpoint === firstShard && this.stunShardPromise === probe) {
+        this.stunShardAvailable = available;
+        this.stunShardCheckedAt = Date.now();
+      }
+      return available;
+    } finally {
+      if (this.stunShardPromise === probe) this.stunShardPromise = null;
+    }
   }
 
   async probeLANEndpoint(item) {
@@ -460,10 +551,23 @@ export class UploadQueue extends EventTarget {
       this.lanProbeAvailable = false;
       this.lanProbeCheckedAt = Date.now();
       if (item.stunEndpoint && item.transferToken) {
+        if (item.stunShardEndpoints?.length > 1 && await this.probeSTUNShards(item)) {
+          item.stunActiveEndpoints = item.stunShardEndpoints;
+        } else {
+          item.stunActiveEndpoints = [item.stunEndpoint];
+        }
         this.setTransferRoute(item, "stun", item.stunEndpoint);
       } else {
+        item.stunActiveEndpoints = [];
         this.setTransferRoute(item, "stable", "");
       }
+      return;
+    }
+    if (failedRoute === "stun" && item.stunActiveEndpoints?.length > 1 && item.stunEndpoint) {
+      // Fall back from multi-subdomain shards to primary STUN domain first.
+      this.stunShardAvailable = false;
+      this.stunShardCheckedAt = Date.now();
+      item.stunActiveEndpoints = [item.stunEndpoint];
       return;
     }
     if (
@@ -472,6 +576,7 @@ export class UploadQueue extends EventTarget {
       item.transferToken &&
       item.stunEndpoint !== failedEndpoint
     ) {
+      item.stunActiveEndpoints = [item.stunEndpoint];
       this.setTransferRoute(item, "stun", item.stunEndpoint);
       return;
     }
@@ -479,6 +584,7 @@ export class UploadQueue extends EventTarget {
       await this.selectPreferredTransferRoute(item);
       return;
     }
+    item.stunActiveEndpoints = [];
     this.setTransferRoute(item, "stable", "");
   }
 
@@ -516,7 +622,7 @@ export class UploadQueue extends EventTarget {
       [401, 403, 404, 413, 421, 502, 503, 504].includes(error.status);
   }
 
-  async sendPartWithRetry(item, offset, chunk, chunkLength, partKey) {
+  async sendPartWithRetry(item, offset, chunk, chunkLength, partKey, workerIndex = 0) {
     let lastError;
     for (let attempt = 0; attempt <= RETRY_DELAYS.length; attempt++) {
       if (item.status === "paused" || item.status === "cancelled") {
@@ -525,7 +631,8 @@ export class UploadQueue extends EventTarget {
       const controller = new AbortController();
       item.abortControllers.add(controller);
       const attemptRoute = item.route;
-      const attemptEndpoint = item.transferEndpoint;
+      const attemptPrimaryEndpoint = item.transferEndpoint;
+      const attemptEndpoint = this.endpointForWorker(item, workerIndex);
       let lastLoaded = 0;
       try {
         const result = await uploadChunk(
@@ -561,7 +668,7 @@ export class UploadQueue extends EventTarget {
         }
         lastError = error;
         if (this.shouldAdvanceTransferRoute(item, error)) {
-          await this.advanceTransferRouteOnce(item, attemptRoute, attemptEndpoint);
+          await this.advanceTransferRouteOnce(item, attemptRoute, attemptPrimaryEndpoint);
           item.error = this.transferRetryMessage(attemptRoute, item.route);
         }
         if (attempt >= RETRY_DELAYS.length) break;
