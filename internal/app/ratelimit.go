@@ -32,6 +32,7 @@ type outboundRateLimiter struct {
 	limitKBps    int64
 	tokens       float64
 	lastRefill   time.Time
+	limitChanged chan struct{}
 }
 
 func newOutboundRateLimiter(metadataDirectory string, lanTransferOrigin string, defaultLimitKBps int64) *outboundRateLimiter {
@@ -49,6 +50,7 @@ func newOutboundRateLimiter(metadataDirectory string, lanTransferOrigin string, 
 		lanHost:      lanHost,
 		limitKBps:    defaultLimitKBps,
 		lastRefill:   time.Now(),
+		limitChanged: make(chan struct{}),
 	}
 	if data, err := os.ReadFile(limiter.settingsPath); err == nil {
 		var saved persistedSettings
@@ -61,7 +63,7 @@ func newOutboundRateLimiter(metadataDirectory string, lanTransferOrigin string, 
 }
 
 func (l *outboundRateLimiter) resetBucketLocked(now time.Time) {
-	// Keep burst small (64 KiB or 0.125s of bandwidth, min 32 KiB) so rate takes effect immediately without a huge initial spike.
+	// Keep burst small (0.125s of bandwidth, bounded to 32–256 KiB).
 	rateBytesPerSec := float64(l.limitKBps) * 1024
 	burst := rateBytesPerSec * 0.125
 	if burst < rateLimitSliceBytes {
@@ -108,6 +110,8 @@ func (l *outboundRateLimiter) setLimitKBps(kbps int64) error {
 	l.mu.Lock()
 	l.limitKBps = kbps
 	l.resetBucketLocked(time.Now())
+	close(l.limitChanged)
+	l.limitChanged = make(chan struct{})
 	l.mu.Unlock()
 	return nil
 }
@@ -118,6 +122,10 @@ func (l *outboundRateLimiter) wait(ctx context.Context, n int) error {
 	}
 	for {
 		l.mu.Lock()
+		if err := ctx.Err(); err != nil {
+			l.mu.Unlock()
+			return err
+		}
 		if l.limitKBps <= 0 {
 			l.mu.Unlock()
 			return nil
@@ -148,23 +156,26 @@ func (l *outboundRateLimiter) wait(ctx context.Context, n int) error {
 			return nil
 		}
 
+		// Waiting does not reserve a future slot or remove partial tokens.
+		// Every downloader must recheck and debit the same bucket after waking.
+		// This prevents concurrent timers from granting the same bandwidth, and
+		// a canceled waiter leaves no future reservation behind.
 		deficit := need - l.tokens
-		l.tokens = 0
 		waitDuration := time.Duration((deficit / rate) * float64(time.Second))
-		// Advance lastRefill by waitDuration to reserve this slot fairly across concurrent downloaders.
-		l.lastRefill = now.Add(waitDuration)
+		if waitDuration <= 0 {
+			waitDuration = time.Nanosecond
+		}
+		changed := l.limitChanged
 		l.mu.Unlock()
 
-		if waitDuration <= 0 {
-			return nil
-		}
 		timer := time.NewTimer(waitDuration)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
 			return ctx.Err()
+		case <-changed:
+			timer.Stop()
 		case <-timer.C:
-			return nil
 		}
 	}
 }
