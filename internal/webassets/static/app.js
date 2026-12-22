@@ -80,6 +80,7 @@ const elements = {
   loginError: document.querySelector("#login-error"),
   usernameInput: document.querySelector("#username-input"),
   passwordInput: document.querySelector("#password-input"),
+  loginPasswordToggle: document.querySelector("#login-password-toggle"),
   appShell: document.querySelector("#app-shell"),
   transferStatus: document.querySelector("#transfer-status"),
   transferStatusText: document.querySelector("#transfer-status-text"),
@@ -101,6 +102,8 @@ const elements = {
   selectAllCheckbox: document.querySelector("#select-all-checkbox"),
   selectionBar: document.querySelector("#selection-bar"),
   selectionCount: document.querySelector("#selection-count"),
+  selectionCountNum: document.querySelector("#selection-count-num"),
+  selectionToggleAll: document.querySelector("#selection-toggle-all"),
   selectionDownload: document.querySelector("#selection-download"),
   selectionRename: document.querySelector("#selection-rename"),
   selectionExtract: document.querySelector("#selection-extract"),
@@ -302,6 +305,16 @@ function bindEvents() {
     elements.pwaUpdateBanner.hidden = true;
   });
   elements.loginForm.addEventListener("submit", handleLogin);
+  elements.loginPasswordToggle?.addEventListener("click", () => {
+    const showing = elements.passwordInput.type === "text";
+    elements.passwordInput.type = showing ? "password" : "text";
+    elements.loginPasswordToggle.setAttribute("aria-label", showing ? "显示密码" : "隐藏密码");
+    const openIcon = elements.loginPasswordToggle.querySelector(".eye-open");
+    const closedIcon = elements.loginPasswordToggle.querySelector(".eye-closed");
+    if (openIcon) openIcon.hidden = !showing;
+    if (closedIcon) closedIcon.hidden = showing;
+    elements.passwordInput.focus();
+  });
   elements.logoutButton.addEventListener("click", handleLogout);
   elements.themeButton.addEventListener("click", toggleTheme);
   elements.searchInput.addEventListener("input", renderFiles);
@@ -345,6 +358,7 @@ function bindEvents() {
   elements.breadcrumbs.addEventListener("click", handleBreadcrumbClick);
   elements.pickerList.addEventListener("click", handlePickerClick);
   elements.selectAllCheckbox.addEventListener("change", toggleVisibleSelection);
+  elements.selectionToggleAll?.addEventListener("click", toggleVisibleSelection);
   elements.selectionDownload.addEventListener("click", downloadSelected);
   elements.selectionRename.addEventListener("click", openRenameDialog);
   elements.selectionExtract.addEventListener("click", extractSelected);
@@ -875,7 +889,13 @@ function renderSelectionBar() {
   const allVisibleSelected = visible.length > 0 && visibleSelectedCount === visible.length;
 
   elements.selectionBar.hidden = selected.length === 0 || state.view !== "files";
-  elements.selectionCount.textContent = `已选择 ${selected.length} 项`;
+  elements.selectionCount.textContent = `已选 ${selected.length} 项`;
+  if (elements.selectionCountNum) {
+    elements.selectionCountNum.textContent = String(selected.length);
+  }
+  if (elements.selectionToggleAll) {
+    elements.selectionToggleAll.textContent = allVisibleSelected ? "取消全选" : "全选";
+  }
   elements.selectionRename.disabled = selected.length !== 1;
   elements.selectionRename.title = selected.length === 1
     ? `重命名 ${selected[0].name}`
