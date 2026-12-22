@@ -445,7 +445,7 @@ func (s *Server) transferCORS(next http.Handler) http.Handler {
 		w.Header().Set("Access-Control-Allow-Headers",
 			"Accept, Content-Type, Range, Upload-Offset, Upload-Chunk-Length, X-ClawFiles-Request, X-ClawFiles-Transfer-Token")
 		w.Header().Set("Access-Control-Expose-Headers",
-			"Accept-Ranges, Content-Disposition, Content-Length, Content-Range, Upload-Length, Upload-Offset")
+			"Accept-Ranges, Content-Disposition, Content-Length, Content-Range, Upload-Length, Upload-Offset, X-ClawFiles-Estimated-Size")
 		w.Header().Set("Access-Control-Max-Age", "86400")
 		if r.Header.Get("Access-Control-Request-Private-Network") == "true" {
 			w.Header().Set("Access-Control-Allow-Private-Network", "true")

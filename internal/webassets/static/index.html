@@ -36,7 +36,7 @@
       </label>
       <p class="form-error" id="login-error" role="alert"></p>
       <button class="button primary block" type="submit">登录</button>
-      <p class="login-version" data-app-version>v1.0.4</p>
+      <p class="login-version" data-app-version>v1.0.5</p>
     </form>
   </section>
 
@@ -44,7 +44,7 @@
     <header class="topbar">
       <div class="topbar-inner">
         <a class="brand" href="#uploads" aria-label="ClawFiles 首页">claw<span>files</span></a>
-        <span class="app-version-pill" data-app-version>v1.0.4</span>
+        <span class="app-version-pill" data-app-version>v1.0.5</span>
         <div class="server-status" id="transfer-status" data-route="checking" aria-live="polite">
           <span class="status-mark" aria-hidden="true"></span>
           <span id="transfer-status-text">检测中</span>
@@ -62,6 +62,10 @@
           <input class="search" id="search-input" type="search" placeholder="搜索当前目录" />
         </label>
         <span class="user-badge" id="current-user-badge" hidden></span>
+        <button class="icon-button download-center-button" id="download-center-button" type="button" aria-label="下载中心" title="下载中心">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m0 0-4.2-4.2M12 15l4.2-4.2"/><path d="M5 18.5h14"/></svg>
+          <span class="download-center-badge" id="download-center-badge" hidden>0</span>
+        </button>
         <button class="icon-button" id="theme-button" type="button" aria-label="切换主题">◐</button>
         <button class="text-button logout-button" id="logout-button" type="button" aria-label="退出登录" title="退出登录">
           <svg class="logout-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5M21 12H9"/></svg>
@@ -490,25 +494,46 @@
     </footer>
   </dialog>
 
-  <dialog class="dialog small-dialog download-dialog" id="download-dialog">
-    <header class="dialog-header">
+  <dialog class="dialog download-center-dialog" id="download-center-dialog">
+    <div class="sheet-handle" aria-hidden="true"></div>
+    <header class="dialog-header download-center-header">
       <div>
-        <strong>保存文件</strong>
-        <span id="download-file-name"></span>
+        <strong>下载中心</strong>
+        <span>可随时关闭弹窗，任务会在当前页面后台继续</span>
       </div>
-      <button class="icon-button" type="button" data-close-dialog="download-dialog" aria-label="关闭">×</button>
+      <button class="icon-button" type="button" data-close-dialog="download-center-dialog" aria-label="关闭">×</button>
     </header>
-    <div class="download-dialog-body">
-      <p id="download-status">正在准备文件</p>
-      <div class="download-progress" id="download-progress" hidden
-        role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
-        <span id="download-progress-fill"></span>
+    <div class="download-center-tabs" id="download-center-tabs" role="tablist">
+      <button class="dl-tab-button active" type="button" role="tab" aria-selected="true" data-dl-tab="active">
+        <span>进行中</span>
+        <em id="dl-tab-active-count" hidden>0</em>
+      </button>
+      <button class="dl-tab-button" type="button" role="tab" aria-selected="false" data-dl-tab="history">
+        <span>下载历史</span>
+        <em id="dl-tab-history-count" hidden>0</em>
+      </button>
+    </div>
+    <div class="download-center-body">
+      <div id="download-active-panel">
+        <div class="download-task-list" id="download-active-list"></div>
+        <div class="empty-state compact" id="download-active-empty">
+          <strong>暂无进行中的下载</strong>
+          <span>点击文件或批量勾选下载，进度会显示在这里。</span>
+        </div>
+      </div>
+      <div id="download-history-panel" hidden>
+        <div class="download-task-list" id="download-history-list"></div>
+        <div class="empty-state compact" id="download-history-empty">
+          <strong>暂无下载记录</strong>
+          <span>已下载的文件和打包记录会保存在本地。</span>
+        </div>
       </div>
     </div>
-    <footer class="dialog-footer download-dialog-footer">
-      <button class="button" type="button" data-close-dialog="download-dialog">取消</button>
-      <button class="button" id="download-direct-button" type="button" hidden>使用系统下载</button>
-      <button class="button primary" id="download-save-button" type="button" hidden>存储到“文件”</button>
+    <footer class="dialog-footer download-center-footer">
+      <button class="text-button" id="download-clear-finished-button" type="button" hidden>清除已完成</button>
+      <button class="text-button" id="download-clear-history-button" type="button" hidden>清空历史</button>
+      <div class="topbar-spacer"></div>
+      <button class="button" type="button" data-close-dialog="download-center-dialog">关闭</button>
     </footer>
   </dialog>
 

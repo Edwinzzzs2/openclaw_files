@@ -1,4 +1,4 @@
-const CACHE_NAME = "clawfiles-shell-v43";
+const CACHE_NAME = "clawfiles-shell-v44";
 const LEGACY_AUTO_ACTIVATE_MAX_VERSION = 37;
 const LAN_CONNECT_TIMEOUT = 2500;
 const STUN_CONNECT_TIMEOUT = 7000;

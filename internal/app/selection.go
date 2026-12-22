@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log"
 	"net/http"
 	"net/url"
@@ -12,6 +13,7 @@ import (
 	"path"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -123,8 +125,12 @@ func (s *Server) handlePrepareSelectionArchive(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusInternalServerError, errors.New("无法准备下载"))
 		return
 	}
-	writeJSON(w, http.StatusCreated, map[string]string{
-		"url": "/selection/archive/" + id,
+	estimatedSize := estimateSelectionSize(targets)
+	archiveName := buildSelectionArchiveName(targets)
+	writeJSON(w, http.StatusCreated, map[string]any{
+		"url":           "/selection/archive/" + id,
+		"name":          archiveName,
+		"estimatedSize": estimatedSize,
 	})
 }
 
@@ -159,10 +165,14 @@ func (s *Server) handleDownloadSelectionArchive(w http.ResponseWriter, r *http.R
 		return
 	}
 
-	name := "clawfiles-" + time.Now().Format("20060102-150405") + ".zip"
+	name := buildSelectionArchiveName(targets)
+	estimatedSize := estimateSelectionSize(targets)
 	w.Header().Set("Content-Type", "application/zip")
 	w.Header().Set("Content-Disposition", contentDispositionHeader("attachment", name))
 	w.Header().Set("X-Download-Options", "noopen")
+	if estimatedSize > 0 {
+		w.Header().Set("X-ClawFiles-Estimated-Size", strconv.FormatInt(estimatedSize, 10))
+	}
 	w.Header().Set("Cache-Control", "private, no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("X-Accel-Buffering", "no")
@@ -258,6 +268,42 @@ func (s *Server) handleDeleteSelection(w http.ResponseWriter, r *http.Request) {
 		deleted = append(deleted, relative)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"deleted": deleted})
+}
+
+func buildSelectionArchiveName(targets []selectionTarget) string {
+	if len(targets) == 1 {
+		base := filepath.Base(targets[0].absolute)
+		if base != "" && base != "." && base != "/" {
+			return base + ".zip"
+		}
+	}
+	return "clawfiles-" + time.Now().Format("20060102-150405") + ".zip"
+}
+
+func estimateSelectionSize(targets []selectionTarget) int64 {
+	var total int64
+	var files int
+	for _, target := range targets {
+		if !target.info.IsDir() {
+			total += target.info.Size()
+			files++
+			continue
+		}
+		_ = filepath.WalkDir(target.absolute, func(p string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() || d.Type()&os.ModeSymlink != 0 {
+				return nil
+			}
+			if files >= 5000 {
+				return fs.SkipAll
+			}
+			if info, statErr := d.Info(); statErr == nil && info.Mode().IsRegular() {
+				total += info.Size()
+				files++
+			}
+			return nil
+		})
+	}
+	return total
 }
 
 func (s *Server) resolveSelectionTargets(paths pathResolver, rawDirectory string, rawPaths []string) ([]selectionTarget, error) {

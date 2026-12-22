@@ -36,7 +36,9 @@ const TRANSFER_DISCOVERY_TIMEOUT = 5000;
 const LAN_STATUS_TIMEOUT = 4000;
 const LAN_RECOVERY_TIMEOUT = 15000;
 const STUN_STATUS_TIMEOUT = 7000;
-const IOS_NATIVE_SAVE_LIMIT = 128 * 1024 * 1024;
+const IOS_IN_APP_DOWNLOAD_LIMIT = 256 * 1024 * 1024;
+const DOWNLOAD_HISTORY_KEY = "clawfiles-download-history";
+const MAX_DOWNLOAD_HISTORY = 50;
 
 const state = {
   user: null,
@@ -63,11 +65,12 @@ const state = {
   view: "uploads",
   transferRoute: "checking",
   previewEntry: null,
-  downloadEntry: null,
-  downloadFile: null,
-  downloadResolvedURL: "",
-  downloadController: null,
+  downloadTasks: [],
+  downloadHistory: [],
+  downloadCenterTab: "active",
 };
+
+let nextDownloadTaskID = 1;
 
 const uploadQueue = new UploadQueue();
 const elements = {
@@ -81,6 +84,8 @@ const elements = {
   transferStatus: document.querySelector("#transfer-status"),
   transferStatusText: document.querySelector("#transfer-status-text"),
   currentUserBadge: document.querySelector("#current-user-badge"),
+  downloadCenterButton: document.querySelector("#download-center-button"),
+  downloadCenterBadge: document.querySelector("#download-center-badge"),
   logoutButton: document.querySelector("#logout-button"),
   themeButton: document.querySelector("#theme-button"),
   searchWrap: document.querySelector("#search-wrap"),
@@ -227,13 +232,18 @@ const elements = {
   deleteDialog: document.querySelector("#delete-dialog"),
   deleteSummary: document.querySelector("#delete-summary"),
   confirmDeleteButton: document.querySelector("#confirm-delete-button"),
-  downloadDialog: document.querySelector("#download-dialog"),
-  downloadFileName: document.querySelector("#download-file-name"),
-  downloadStatus: document.querySelector("#download-status"),
-  downloadProgress: document.querySelector("#download-progress"),
-  downloadProgressFill: document.querySelector("#download-progress-fill"),
-  downloadDirectButton: document.querySelector("#download-direct-button"),
-  downloadSaveButton: document.querySelector("#download-save-button"),
+  downloadCenterDialog: document.querySelector("#download-center-dialog"),
+  downloadCenterTabs: document.querySelector("#download-center-tabs"),
+  dlTabActiveCount: document.querySelector("#dl-tab-active-count"),
+  dlTabHistoryCount: document.querySelector("#dl-tab-history-count"),
+  downloadActivePanel: document.querySelector("#download-active-panel"),
+  downloadActiveList: document.querySelector("#download-active-list"),
+  downloadActiveEmpty: document.querySelector("#download-active-empty"),
+  downloadHistoryPanel: document.querySelector("#download-history-panel"),
+  downloadHistoryList: document.querySelector("#download-history-list"),
+  downloadHistoryEmpty: document.querySelector("#download-history-empty"),
+  downloadClearFinishedButton: document.querySelector("#download-clear-finished-button"),
+  downloadClearHistoryButton: document.querySelector("#download-clear-history-button"),
   pwaUpdateBanner: document.querySelector("#pwa-update-banner"),
   pwaUpdateTitle: document.querySelector("#pwa-update-title"),
   pwaUpdateApply: document.querySelector("#pwa-update-apply"),
@@ -260,6 +270,8 @@ initialize();
 
 async function initialize() {
   initializeTheme();
+  loadDownloadHistory();
+  renderDownloadCenter();
   elements.iosUploadNotice.hidden = !uploadQueue.requiresForeground;
   bindEvents();
   registerServiceWorker();
@@ -347,8 +359,12 @@ function bindEvents() {
     elements.previewDialog.close();
     startDownload(entry);
   });
-  elements.downloadSaveButton.addEventListener("click", savePreparedDownload);
-  elements.downloadDirectButton.addEventListener("click", useSystemDownload);
+  elements.downloadCenterButton?.addEventListener("click", () => openDownloadCenter());
+  elements.downloadCenterTabs?.addEventListener("click", handleDownloadCenterTabClick);
+  elements.downloadActiveList?.addEventListener("click", handleDownloadTaskAction);
+  elements.downloadHistoryList?.addEventListener("click", handleDownloadHistoryAction);
+  elements.downloadClearFinishedButton?.addEventListener("click", clearFinishedDownloads);
+  elements.downloadClearHistoryButton?.addEventListener("click", clearDownloadHistory);
 
   document.querySelectorAll("[data-view]").forEach((button) => {
     button.addEventListener("click", () => switchView(button.dataset.view));
@@ -358,7 +374,6 @@ function bindEvents() {
   });
 
   elements.previewDialog.addEventListener("close", clearPreview);
-  elements.downloadDialog.addEventListener("close", clearDownloadDialog);
   window.addEventListener("clawfiles:auth-required", () => showLogin("登录状态已失效"));
   window.addEventListener("hashchange", () => {
     const requested = location.hash.replace(/^#/, "");
@@ -978,29 +993,36 @@ async function openMovePicker() {
 async function downloadSelected() {
   const entries = selectedEntries();
   if (!entries.length) return;
+  const directory = state.currentPath;
+  const paths = entries.map((entry) => entry.path);
+  const count = entries.length;
+  // Clear selection immediately so checkboxes and the batch bar dismiss cleanly.
+  clearSelection();
+
+  if (count === 1 && entries[0].type !== "directory") {
+    startDownload(entries[0]);
+    return;
+  }
+
   elements.selectionDownload.disabled = true;
   try {
-    if (entries.length === 1 && entries[0].type !== "directory") {
-      startDownload(entries[0]);
-      return;
-    }
-    const archive = await prepareSelectionArchive(
-      state.currentPath,
-      entries.map((entry) => entry.path),
-    );
+    const archive = await prepareSelectionArchive(directory, paths);
     const segments = String(archive?.url || "").split("/").filter(Boolean);
     const archiveID = segments[segments.length - 1] || "";
-    if (uploadQueue.requiresForeground) {
-      void openArchiveDownloadDialog(archiveID, `打包 ${entries.length} 个项目.zip`, archive.url);
-      return;
-    }
-    showToast("正在打包下载", `${entries.length} 个项目`);
-    const resolved = archiveID
-      ? await resolveArchiveDownloadURL(archiveID, archive.url)
-      : { url: archive.url };
-    triggerHiddenFrameDownload(resolved.url || archive.url);
+    const archiveName = archive?.name || `打包 ${count} 个项目.zip`;
+    const estimatedSize = Number(archive?.estimatedSize) || 0;
+    enqueueDownloadTask({
+      kind: "archive",
+      name: archiveName,
+      path: "",
+      archiveID,
+      fallbackURL: archive.url,
+      size: estimatedSize,
+      isEstimated: true,
+      mime: "application/zip",
+    });
   } catch (error) {
-    showToast("无法下载所选项目", error?.message || "请求失败");
+    showToast("无法准备打包下载", error?.message || "请求失败");
   } finally {
     elements.selectionDownload.disabled = false;
   }
@@ -1984,24 +2006,56 @@ function clearPreview() {
 }
 
 function startDownload(entry) {
-  if (uploadQueue.requiresForeground) {
-    if (canUseNativeFileSave(entry)) {
-      void prepareNativeDownload(entry);
-    } else {
-      void openSystemDownloadDialog(entry);
-    }
-    return;
-  }
-  void triggerDesktopFastDownload(entry);
+  if (!entry || entry.type === "directory") return;
+  enqueueDownloadTask({
+    kind: "file",
+    name: entry.name,
+    path: entry.path,
+    archiveID: "",
+    fallbackURL: contentURL(entry.path, true),
+    size: Number(entry.size) || 0,
+    isEstimated: false,
+    mime: entry.mime || "application/octet-stream",
+    modifiedAt: entry.modifiedAt || "",
+  });
+}
+
+function enqueueDownloadTask(spec) {
+  const task = {
+    id: `dl-${nextDownloadTaskID++}`,
+    kind: spec.kind,
+    name: spec.name,
+    path: spec.path || "",
+    archiveID: spec.archiveID || "",
+    fallbackURL: spec.fallbackURL || "",
+    resolvedURL: "",
+    route: "",
+    size: spec.size || 0,
+    isEstimated: Boolean(spec.isEstimated),
+    loaded: 0,
+    speed: 0,
+    mime: spec.mime || "application/octet-stream",
+    modifiedAt: spec.modifiedAt || "",
+    status: "preparing", // preparing | downloading | ready | saved | external | error | cancelled
+    error: "",
+    file: null,
+    controller: null,
+    createdAt: Date.now(),
+    lastRenderAt: 0,
+  };
+  state.downloadTasks.unshift(task);
+  openDownloadCenter("active");
+  renderDownloadCenter();
+  void runDownloadTask(task);
 }
 
 async function resolveBestTransferURL(plan) {
-  if (!plan) return { url: "", crossOrigin: false };
+  if (!plan) return { url: "", crossOrigin: false, route: "stable" };
   if (plan.lanUrl) {
     try {
       const origin = new URL(plan.lanUrl).origin;
       if (state.transferRoute === "lan" || await probeRoute(origin, 1800)) {
-        return { url: plan.lanUrl, crossOrigin: origin !== location.origin };
+        return { url: plan.lanUrl, crossOrigin: origin !== location.origin, route: "lan" };
       }
     } catch {
       // Ignore malformed LAN URL.
@@ -2011,43 +2065,158 @@ async function resolveBestTransferURL(plan) {
     try {
       const origin = new URL(plan.directUrl).origin;
       if (state.transferRoute === "stun" || await probeRoute(origin, 3500)) {
-        return { url: plan.directUrl, crossOrigin: origin !== location.origin };
+        return { url: plan.directUrl, crossOrigin: origin !== location.origin, route: "stun" };
       }
     } catch {
       // Ignore malformed STUN URL.
     }
   }
-  const fallback = plan.fallbackUrl || "";
-  return { url: fallback, crossOrigin: false };
+  return { url: plan.fallbackUrl || "", crossOrigin: false, route: "stable" };
 }
 
-async function resolveEntryDownloadURL(entry) {
-  const fallback = contentURL(entry.path, true);
+async function resolveTaskDownloadPlan(task) {
   try {
-    const plan = await loadContentTransferPlan(entry.path, true);
+    const plan = task.kind === "archive" && task.archiveID
+      ? await loadArchiveTransferPlan(task.archiveID)
+      : await loadContentTransferPlan(task.path, true);
     const resolved = await resolveBestTransferURL(plan);
     if (resolved.url) return resolved;
   } catch {
-    // Fall back to same-origin /api/content.
+    // Fall back to same-origin endpoint.
   }
-  return { url: fallback, crossOrigin: false };
+  return { url: task.fallbackURL, crossOrigin: false, route: "stable" };
 }
 
-async function resolveArchiveDownloadURL(archiveID, fallbackURL = "") {
-  const fallback = fallbackURL || `/api/selection/archive/${encodeURIComponent(archiveID)}`;
+async function runDownloadTask(task) {
+  const controller = new AbortController();
+  task.controller = controller;
   try {
-    const plan = await loadArchiveTransferPlan(archiveID);
-    const resolved = await resolveBestTransferURL(plan);
-    if (resolved.url) return resolved;
-  } catch {
-    // Fall back to same-origin archive endpoint.
+    const resolved = await resolveTaskDownloadPlan(task);
+    if (task.status === "cancelled") return;
+    task.resolvedURL = resolved.url;
+    task.route = resolved.route;
+
+    const isIOS = uploadQueue.requiresForeground;
+    const tooLargeForIOS = isIOS && task.size > IOS_IN_APP_DOWNLOAD_LIMIT;
+
+    // On Desktop/Android for huge files (>512 MiB), delegate directly to browser download manager
+    // so we don't buffer gigabytes in tab memory; on iOS, stream everything <= 256 MiB in-app
+    // so the PWA never navigates away or gets stuck on a preview screen!
+    if (tooLargeForIOS || (!isIOS && task.size > 512 * 1024 * 1024)) {
+      if (!isIOS) {
+        triggerHiddenFrameDownload(resolved.url);
+        task.status = "saved";
+        task.loaded = task.size;
+        recordDownloadHistory(task);
+        showToast("已交由浏览器下载", task.name);
+      } else {
+        task.status = "external";
+      }
+      renderDownloadCenter();
+      return;
+    }
+
+    task.status = "downloading";
+    renderDownloadCenter();
+
+    const response = await fetch(resolved.url, {
+      credentials: resolved.crossOrigin ? "omit" : "same-origin",
+      cache: "no-store",
+      signal: controller.signal,
+    });
+    if (!response.ok) {
+      throw new APIError(`下载失败 (${response.status})`, response.status);
+    }
+
+    const contentType = response.headers.get("Content-Type") || task.mime || "application/octet-stream";
+    const exactLength = Number(response.headers.get("Content-Length")) || 0;
+    const estimatedHeader = Number(response.headers.get("X-ClawFiles-Estimated-Size")) || 0;
+    if (exactLength > 0) {
+      task.size = exactLength;
+      task.isEstimated = false;
+    } else if (estimatedHeader > 0 && task.size <= 0) {
+      task.size = estimatedHeader;
+      task.isEstimated = true;
+    }
+
+    const startedAt = performance.now();
+    const chunks = [];
+    if (response.body?.getReader) {
+      const reader = response.body.getReader();
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        chunks.push(value);
+        task.loaded += value.byteLength;
+        const now = performance.now();
+        const elapsed = Math.max(0.15, (now - startedAt) / 1000);
+        task.speed = task.loaded / elapsed;
+        if (now - task.lastRenderAt >= 180) {
+          task.lastRenderAt = now;
+          renderDownloadCenter();
+        }
+      }
+    } else {
+      const blob = await response.blob();
+      chunks.push(blob);
+      task.loaded = blob.size;
+    }
+
+    if (task.status === "cancelled") return;
+    task.size = task.loaded || task.size;
+    task.isEstimated = false;
+    task.speed = 0;
+
+    let file = new File(chunks, task.name, {
+      type: contentType,
+      lastModified: task.modifiedAt ? (new Date(task.modifiedAt).valueOf() || Date.now()) : Date.now(),
+    });
+    if (isIOS && typeof navigator.canShare === "function" && !navigator.canShare({ files: [file] })) {
+      const genericFile = new File([file], task.name, {
+        type: "application/octet-stream",
+        lastModified: file.lastModified,
+      });
+      if (navigator.canShare({ files: [genericFile] })) {
+        file = genericFile;
+      }
+    }
+    task.file = file;
+    recordDownloadHistory(task);
+
+    if (isIOS) {
+      task.status = "ready";
+      renderDownloadCenter();
+      if (!elements.downloadCenterDialog.open) {
+        showToast("下载完成", `${task.name} · 点右上角下载中心保存到“文件”`);
+      }
+    } else {
+      triggerBlobSave(file);
+      task.status = "saved";
+      renderDownloadCenter();
+      showToast("下载完成", task.name);
+    }
+  } catch (error) {
+    if (error?.name === "AbortError" || task.status === "cancelled") {
+      return;
+    }
+    task.status = "error";
+    task.speed = 0;
+    task.error = error?.message || "下载失败";
+    renderDownloadCenter();
+  } finally {
+    task.controller = null;
   }
-  return { url: fallback, crossOrigin: false };
 }
 
-async function triggerDesktopFastDownload(entry) {
-  const resolved = await resolveEntryDownloadURL(entry);
-  triggerHiddenFrameDownload(resolved.url);
+function triggerBlobSave(file) {
+  const blobURL = URL.createObjectURL(file);
+  const anchor = document.createElement("a");
+  anchor.href = blobURL;
+  anchor.download = file.name;
+  document.body.append(anchor);
+  anchor.click();
+  anchor.remove();
+  setTimeout(() => URL.revokeObjectURL(blobURL), 60_000);
 }
 
 function triggerHiddenFrameDownload(url) {
@@ -2064,229 +2233,326 @@ function triggerHiddenFrameDownload(url) {
   frame.src = url;
 }
 
-function triggerSafeIOSDownloadURL(url, filename = "") {
-  if (!url) return;
-  let isCrossOrigin = false;
+async function saveDownloadTaskToDevice(task) {
+  if (!task?.file) return;
   try {
-    isCrossOrigin = new URL(url, location.origin).origin !== location.origin;
-  } catch {
-    isCrossOrigin = false;
-  }
-  // In iOS Standalone PWA, opening an off-origin HTTPS URL with target="_blank"
-  // launches the native SFSafariViewController overlay sheet (with its own
-  // "完成/Done" button and native Safari download prompt) without unloading or
-  // white-screening the PWA. For same-origin URLs, use a hidden iframe so the
-  // top-level PWA document never navigates away from index.html.
-  if (isCrossOrigin) {
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.target = "_blank";
-    anchor.rel = "noopener";
-    if (filename) anchor.download = filename;
-    document.body.append(anchor);
-    anchor.click();
-    anchor.remove();
-    return;
-  }
-  triggerHiddenFrameDownload(url);
-}
-
-function canUseNativeFileSave(entry) {
-  return entry?.type !== "directory" &&
-    entry.size <= IOS_NATIVE_SAVE_LIMIT &&
-    typeof File === "function" &&
-    typeof navigator.share === "function" &&
-    typeof navigator.canShare === "function";
-}
-
-async function openSystemDownloadDialog(entry) {
-  clearDownloadState();
-  state.downloadEntry = entry;
-  elements.downloadFileName.textContent = entry.name;
-  elements.downloadStatus.textContent = "正在准备高速下载通道…";
-  elements.downloadProgress.hidden = true;
-  elements.downloadSaveButton.hidden = true;
-  elements.downloadDirectButton.hidden = false;
-  elements.downloadDirectButton.disabled = true;
-  elements.downloadDialog.showModal();
-
-  const resolved = await resolveEntryDownloadURL(entry);
-  if (!elements.downloadDialog.open || state.downloadEntry !== entry) return;
-  state.downloadResolvedURL = resolved.url;
-  elements.downloadDirectButton.disabled = false;
-  elements.downloadStatus.textContent = resolved.crossOrigin
-    ? "文件较大，点击“使用系统下载”将弹出 iOS 内置浏览器下载面板（下载后点左上角“完成”即可返回，不会白屏）。"
-    : "文件较大，点击“使用系统下载”将在后台拉起系统下载。";
-}
-
-async function openArchiveDownloadDialog(archiveID, displayName, fallbackURL) {
-  clearDownloadState();
-  const pseudoEntry = { name: displayName, path: "", type: "archive" };
-  state.downloadEntry = pseudoEntry;
-  elements.downloadFileName.textContent = displayName;
-  elements.downloadStatus.textContent = "正在准备打包下载通道…";
-  elements.downloadProgress.hidden = true;
-  elements.downloadSaveButton.hidden = true;
-  elements.downloadDirectButton.hidden = false;
-  elements.downloadDirectButton.disabled = true;
-  elements.downloadDialog.showModal();
-
-  const resolved = archiveID
-    ? await resolveArchiveDownloadURL(archiveID, fallbackURL)
-    : { url: fallbackURL, crossOrigin: false };
-  if (!elements.downloadDialog.open || state.downloadEntry !== pseudoEntry) return;
-  state.downloadResolvedURL = resolved.url;
-  elements.downloadDirectButton.disabled = false;
-  elements.downloadStatus.textContent = resolved.crossOrigin
-    ? "打包已就绪，点击“使用系统下载”将弹出 iOS 内置下载面板（点“下载”后点左上角“完成”即可返回）。"
-    : "打包已就绪，点击“使用系统下载”开始下载。";
-}
-
-async function prepareNativeDownload(entry) {
-  clearDownloadState();
-  state.downloadEntry = entry;
-  state.downloadController = new AbortController();
-  elements.downloadFileName.textContent = entry.name;
-  elements.downloadStatus.textContent = `正在准备 ${formatBytes(entry.size)}…`;
-  elements.downloadProgress.hidden = false;
-  elements.downloadProgress.setAttribute("aria-valuenow", "0");
-  elements.downloadProgressFill.style.width = "0%";
-  elements.downloadSaveButton.hidden = true;
-  elements.downloadDirectButton.hidden = true;
-  elements.downloadDirectButton.disabled = false;
-  elements.downloadDialog.showModal();
-
-  try {
-    const resolved = await resolveEntryDownloadURL(entry);
-    state.downloadResolvedURL = resolved.url;
-    const startedAt = performance.now();
-    let file = await fetchDownloadFile(
-      entry,
-      resolved,
-      state.downloadController.signal,
-      (loaded, total) => {
-        if (!elements.downloadDialog.open) return;
-        const percent = total > 0 ? Math.min(100, (loaded / total) * 100) : 0;
-        const elapsedSec = Math.max(0.2, (performance.now() - startedAt) / 1000);
-        const speedText = loaded > 65536 ? ` · ${formatBytes(loaded / elapsedSec)}/s` : "";
-        elements.downloadProgress.setAttribute("aria-valuenow", String(Math.round(percent)));
-        elements.downloadProgressFill.style.width = `${percent}%`;
-        elements.downloadStatus.textContent =
-          `正在下载 ${formatBytes(loaded)} / ${formatBytes(total || entry.size)}${speedText}`;
-      },
-    );
-    if (!elements.downloadDialog.open) return;
-    if (!navigator.canShare({ files: [file] })) {
-      const genericFile = new File([file], entry.name, {
-        type: "application/octet-stream",
-        lastModified: file.lastModified,
-      });
-      if (navigator.canShare({ files: [genericFile] })) {
-        file = genericFile;
-      }
-    }
-    state.downloadFile = file;
-    elements.downloadProgress.hidden = true;
-    elements.downloadStatus.textContent = "下载完成，点击“存储到“文件””可保存到手机或分享给其他应用。";
-    elements.downloadSaveButton.hidden = false;
-  } catch (error) {
-    if (error?.name === "AbortError" || !elements.downloadDialog.open) return;
-    elements.downloadProgress.hidden = true;
-    elements.downloadStatus.textContent =
-      `${error?.message || "应用内下载失败"}，可改用系统下载。`;
-    elements.downloadDirectButton.hidden = false;
-  }
-}
-
-async function fetchDownloadFile(entry, resolved, signal, onProgress) {
-  const targetURL = resolved?.url || contentURL(entry.path, true);
-  const crossOrigin = Boolean(resolved?.crossOrigin);
-  const response = await fetch(targetURL, {
-    credentials: crossOrigin ? "omit" : "same-origin",
-    cache: "no-store",
-    signal,
-  });
-  if (!response.ok) {
-    throw new APIError(`下载失败 (${response.status})`, response.status);
-  }
-  const contentType = response.headers.get("Content-Type") ||
-    entry.mime ||
-    "application/octet-stream";
-  const total = Number(response.headers.get("Content-Length")) || entry.size;
-  if (!response.body?.getReader) {
-    const blob = await response.blob();
-    onProgress(blob.size, total || blob.size);
-    return new File([blob], entry.name, { type: contentType });
-  }
-
-  const reader = response.body.getReader();
-  const chunks = [];
-  let loaded = 0;
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    chunks.push(value);
-    loaded += value.byteLength;
-    onProgress(loaded, total);
-  }
-  return new File(chunks, entry.name, {
-    type: contentType,
-    lastModified: new Date(entry.modifiedAt).valueOf() || Date.now(),
-  });
-}
-
-async function savePreparedDownload() {
-  if (!state.downloadFile) return;
-  try {
-    if (navigator.canShare?.({ files: [state.downloadFile] })) {
+    if (uploadQueue.requiresForeground && typeof navigator.share === "function" && navigator.canShare?.({ files: [task.file] })) {
       await navigator.share({
-        files: [state.downloadFile],
-        title: state.downloadFile.name,
+        files: [task.file],
+        title: task.file.name,
       });
-      elements.downloadDialog.close();
+      task.status = "saved";
+      renderDownloadCenter();
       return;
     }
-    // Fallback to Blob Object URL download without navigating PWA.
-    const blobURL = URL.createObjectURL(state.downloadFile);
-    const anchor = document.createElement("a");
-    anchor.href = blobURL;
-    anchor.download = state.downloadFile.name;
-    document.body.append(anchor);
-    anchor.click();
-    anchor.remove();
-    setTimeout(() => URL.revokeObjectURL(blobURL), 30_000);
-    elements.downloadDialog.close();
+    triggerBlobSave(task.file);
+    task.status = "saved";
+    renderDownloadCenter();
   } catch (error) {
     if (error?.name !== "AbortError") {
-      elements.downloadStatus.textContent = error?.message || "无法打开系统存储菜单";
-      elements.downloadDirectButton.hidden = false;
+      showToast("无法保存文件", error?.message || "请尝试复制链接到浏览器下载");
     }
   }
 }
 
-function useSystemDownload() {
-  const entry = state.downloadEntry;
-  const resolvedURL = state.downloadResolvedURL || (entry?.path ? contentURL(entry.path, true) : "");
-  elements.downloadDialog.close();
-  if (!resolvedURL) return;
-  triggerSafeIOSDownloadURL(resolvedURL, entry?.name || "");
+function openDownloadCenter(tab = "") {
+  if (tab === "active" || tab === "history") {
+    state.downloadCenterTab = tab;
+  }
+  renderDownloadCenter();
+  if (!elements.downloadCenterDialog.open) {
+    elements.downloadCenterDialog.showModal();
+  }
 }
 
-function clearDownloadDialog() {
-  state.downloadController?.abort();
-  clearDownloadState();
+function handleDownloadCenterTabClick(event) {
+  const button = event.target.closest("[data-dl-tab]");
+  if (!button) return;
+  const tab = button.dataset.dlTab;
+  if (tab !== "active" && tab !== "history") return;
+  state.downloadCenterTab = tab;
+  renderDownloadCenter();
 }
 
-function clearDownloadState() {
-  state.downloadController?.abort();
-  state.downloadController = null;
-  state.downloadEntry = null;
-  state.downloadFile = null;
-  state.downloadResolvedURL = "";
-  elements.downloadProgress.hidden = true;
-  elements.downloadSaveButton.hidden = true;
-  elements.downloadDirectButton.hidden = true;
-  elements.downloadDirectButton.disabled = false;
+function handleDownloadTaskAction(event) {
+  const button = event.target.closest("[data-dl-action]");
+  if (!button) return;
+  const id = button.dataset.dlId;
+  const task = state.downloadTasks.find((t) => t.id === id);
+  if (!task) return;
+  switch (button.dataset.dlAction) {
+    case "cancel":
+      task.status = "cancelled";
+      task.controller?.abort();
+      state.downloadTasks = state.downloadTasks.filter((t) => t.id !== id);
+      renderDownloadCenter();
+      break;
+    case "save":
+      void saveDownloadTaskToDevice(task);
+      break;
+    case "copy-link":
+      if (task.resolvedURL) {
+        const absURL = new URL(task.resolvedURL, location.origin).href;
+        void copyText(absURL, "下载链接已复制，可粘贴到 Safari 下载");
+      }
+      break;
+    case "browser":
+      if (task.resolvedURL) {
+        const anchor = document.createElement("a");
+        anchor.href = task.resolvedURL;
+        anchor.target = "_blank";
+        anchor.rel = "noopener";
+        document.body.append(anchor);
+        anchor.click();
+        anchor.remove();
+      }
+      break;
+    case "retry":
+      task.status = "preparing";
+      task.loaded = 0;
+      task.speed = 0;
+      task.error = "";
+      task.file = null;
+      renderDownloadCenter();
+      void runDownloadTask(task);
+      break;
+    case "remove":
+      task.controller?.abort();
+      state.downloadTasks = state.downloadTasks.filter((t) => t.id !== id);
+      renderDownloadCenter();
+      break;
+  }
+}
+
+function handleDownloadHistoryAction(event) {
+  const button = event.target.closest("[data-dl-history-action]");
+  if (!button) return;
+  const index = Number(button.dataset.index);
+  const record = state.downloadHistory[index];
+  if (!record) return;
+  if (button.dataset.dlHistoryAction === "redownload" && record.path) {
+    startDownload({
+      name: record.name,
+      path: record.path,
+      size: record.size || 0,
+      type: "file",
+    });
+  }
+}
+
+function clearFinishedDownloads() {
+  state.downloadTasks = state.downloadTasks.filter((t) =>
+    ["preparing", "downloading"].includes(t.status),
+  );
+  renderDownloadCenter();
+}
+
+function loadDownloadHistory() {
+  try {
+    const raw = localStorage.getItem(DOWNLOAD_HISTORY_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    state.downloadHistory = Array.isArray(parsed) ? parsed.slice(0, MAX_DOWNLOAD_HISTORY) : [];
+  } catch {
+    state.downloadHistory = [];
+  }
+}
+
+function recordDownloadHistory(task) {
+  const record = {
+    name: task.name,
+    kind: task.kind,
+    path: task.path || "",
+    size: task.size || task.loaded || 0,
+    route: task.route || "",
+    downloadedAt: new Date().toISOString(),
+  };
+  state.downloadHistory = [
+    record,
+    ...state.downloadHistory.filter((item) => !(item.name === record.name && item.path === record.path && Math.abs(Date.now() - new Date(item.downloadedAt).getTime()) < 3000)),
+  ].slice(0, MAX_DOWNLOAD_HISTORY);
+  try {
+    localStorage.setItem(DOWNLOAD_HISTORY_KEY, JSON.stringify(state.downloadHistory));
+  } catch {
+    // Ignore storage quota errors.
+  }
+}
+
+function clearDownloadHistory() {
+  state.downloadHistory = [];
+  try {
+    localStorage.removeItem(DOWNLOAD_HISTORY_KEY);
+  } catch {
+    // Ignore.
+  }
+  renderDownloadCenter();
+}
+
+function renderDownloadCenter() {
+  const tasks = state.downloadTasks || [];
+  const history = state.downloadHistory || [];
+  const inProgressCount = tasks.filter((t) => ["preparing", "downloading"].includes(t.status)).length;
+  const readyCount = tasks.filter((t) => t.status === "ready").length;
+  const badgeCount = inProgressCount + readyCount;
+
+  if (elements.downloadCenterBadge) {
+    elements.downloadCenterBadge.hidden = badgeCount === 0;
+    elements.downloadCenterBadge.textContent = String(badgeCount);
+    elements.downloadCenterBadge.dataset.state = inProgressCount > 0 ? "active" : "ready";
+  }
+
+  if (elements.dlTabActiveCount) {
+    elements.dlTabActiveCount.hidden = tasks.length === 0;
+    elements.dlTabActiveCount.textContent = String(tasks.length);
+  }
+  if (elements.dlTabHistoryCount) {
+    elements.dlTabHistoryCount.hidden = history.length === 0;
+    elements.dlTabHistoryCount.textContent = String(history.length);
+  }
+
+  const showHistory = state.downloadCenterTab === "history";
+  elements.downloadCenterTabs?.querySelectorAll("[data-dl-tab]").forEach((btn) => {
+    const active = btn.dataset.dlTab === state.downloadCenterTab;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-selected", String(active));
+  });
+  if (elements.downloadActivePanel) elements.downloadActivePanel.hidden = showHistory;
+  if (elements.downloadHistoryPanel) elements.downloadHistoryPanel.hidden = !showHistory;
+
+  const hasFinished = tasks.some((t) => !["preparing", "downloading"].includes(t.status));
+  if (elements.downloadClearFinishedButton) {
+    elements.downloadClearFinishedButton.hidden = showHistory || !hasFinished;
+  }
+  if (elements.downloadClearHistoryButton) {
+    elements.downloadClearHistoryButton.hidden = !showHistory || history.length === 0;
+  }
+
+  if (elements.downloadActiveEmpty) elements.downloadActiveEmpty.hidden = tasks.length > 0;
+  if (elements.downloadActiveList) {
+    elements.downloadActiveList.innerHTML = tasks.map(downloadTaskTemplate).join("");
+    applyBarWidths(elements.downloadActiveList);
+  }
+
+  if (elements.downloadHistoryEmpty) elements.downloadHistoryEmpty.hidden = history.length > 0;
+  if (elements.downloadHistoryList) {
+    elements.downloadHistoryList.innerHTML = history.map(downloadHistoryTemplate).join("");
+  }
+}
+
+function routeBadgeLabel(route) {
+  if (route === "lan") return "局域网";
+  if (route === "stun") return "STUN";
+  if (route === "stable") return "中转";
+  return "";
+}
+
+function downloadTaskTemplate(task) {
+  const isRunning = task.status === "preparing" || task.status === "downloading";
+  const routeLabel = routeBadgeLabel(task.route);
+  const routeHTML = routeLabel ? `<span class="dl-route-badge" data-route="${escapeHTML(task.route)}">${routeLabel}</span>` : "";
+
+  let percent = 0;
+  let indeterminate = false;
+  if (task.status === "ready" || task.status === "saved") {
+    percent = 100;
+  } else if (task.status === "preparing") {
+    indeterminate = true;
+  } else if (task.size > 0) {
+    const rawPct = (task.loaded / task.size) * 100;
+    percent = task.isEstimated ? Math.min(98, rawPct) : Math.min(100, rawPct);
+  } else if (isRunning) {
+    indeterminate = true;
+  }
+
+  let metaText = "";
+  if (task.status === "preparing") {
+    metaText = "正在连接高速通道…";
+  } else if (task.status === "downloading") {
+    const totalPart = task.size > 0
+      ? ` / ${task.isEstimated ? "~" : ""}${formatBytes(task.size)}`
+      : "";
+    const speedPart = task.speed > 1024 ? ` · ${formatBytes(task.speed)}/s` : "";
+    metaText = `已下载 ${formatBytes(task.loaded)}${totalPart}${speedPart}`;
+  } else if (task.status === "ready") {
+    metaText = `已下载 ${formatBytes(task.size || task.loaded)} · 点击右侧按钮保存到手机`;
+  } else if (task.status === "saved") {
+    metaText = `已完成 · ${formatBytes(task.size || task.loaded)}`;
+  } else if (task.status === "external") {
+    metaText = `文件较大 (${formatBytes(task.size)})，建议使用系统浏览器下载`;
+  } else if (task.status === "error") {
+    metaText = task.error || "下载失败";
+  }
+
+  let actionsHTML = "";
+  if (isRunning) {
+    actionsHTML = `<button class="action-pill danger" type="button" data-dl-action="cancel" data-dl-id="${escapeHTML(task.id)}">取消</button>`;
+  } else if (task.status === "ready") {
+    actionsHTML = `
+      <button class="action-pill primary" type="button" data-dl-action="save" data-dl-id="${escapeHTML(task.id)}">存储到“文件”</button>
+      <button class="action-pill" type="button" data-dl-action="remove" data-dl-id="${escapeHTML(task.id)}">移除</button>
+    `;
+  } else if (task.status === "saved") {
+    actionsHTML = `
+      ${task.file ? `<button class="action-pill" type="button" data-dl-action="save" data-dl-id="${escapeHTML(task.id)}">再次保存</button>` : ""}
+      <button class="action-pill" type="button" data-dl-action="remove" data-dl-id="${escapeHTML(task.id)}">移除</button>
+    `;
+  } else if (task.status === "external") {
+    actionsHTML = `
+      <button class="action-pill" type="button" data-dl-action="copy-link" data-dl-id="${escapeHTML(task.id)}">复制链接</button>
+      <button class="action-pill primary" type="button" data-dl-action="browser" data-dl-id="${escapeHTML(task.id)}">浏览器下载</button>
+    `;
+  } else if (task.status === "error") {
+    actionsHTML = `
+      <button class="action-pill primary" type="button" data-dl-action="retry" data-dl-id="${escapeHTML(task.id)}">重试</button>
+      ${task.resolvedURL ? `<button class="action-pill" type="button" data-dl-action="copy-link" data-dl-id="${escapeHTML(task.id)}">复制链接</button>` : ""}
+      <button class="action-pill" type="button" data-dl-action="remove" data-dl-id="${escapeHTML(task.id)}">移除</button>
+    `;
+  }
+
+  return `
+    <article class="dl-task-card" data-status="${escapeHTML(task.status)}">
+      <div class="dl-task-head">
+        <span class="dl-task-icon" aria-hidden="true">${fileIconSVG(task.kind === "archive" ? "archive" : "file")}</span>
+        <div class="dl-task-info">
+          <div class="dl-task-title-row">
+            <strong title="${escapeHTML(task.name)}">${escapeHTML(task.name)}</strong>
+            ${routeHTML}
+          </div>
+          <span class="dl-task-meta${task.status === "error" ? " is-error" : ""}">${escapeHTML(metaText)}</span>
+        </div>
+      </div>
+      ${isRunning || task.status === "ready" ? `
+        <div class="dl-progress${indeterminate ? " is-indeterminate" : ""}">
+          <span data-bar-width="${percent.toFixed(1)}" data-status="${escapeHTML(task.status)}"></span>
+        </div>
+      ` : ""}
+      <div class="dl-task-actions">${actionsHTML}</div>
+    </article>
+  `;
+}
+
+function downloadHistoryTemplate(record, index) {
+  const routeLabel = routeBadgeLabel(record.route);
+  const routeHTML = routeLabel ? `<span class="dl-route-badge" data-route="${escapeHTML(record.route)}">${routeLabel}</span>` : "";
+  const timeText = record.downloadedAt ? formatDate(record.downloadedAt) : "";
+  const sizeText = record.size > 0 ? formatBytes(record.size) : "";
+  const metaParts = [sizeText, timeText].filter(Boolean).join(" · ");
+  const actionHTML = record.path
+    ? `<button class="action-pill" type="button" data-dl-history-action="redownload" data-index="${index}">重新下载</button>`
+    : `<span class="dl-history-tag">打包归档</span>`;
+
+  return `
+    <article class="dl-history-row">
+      <span class="dl-task-icon" aria-hidden="true">${fileIconSVG(record.kind === "archive" ? "archive" : "file")}</span>
+      <div class="dl-task-info">
+        <div class="dl-task-title-row">
+          <strong title="${escapeHTML(record.name)}">${escapeHTML(record.name)}</strong>
+          ${routeHTML}
+        </div>
+        <span class="dl-task-meta">${escapeHTML(metaParts)}</span>
+      </div>
+      <div class="dl-history-actions">${actionHTML}</div>
+    </article>
+  `;
 }
 
 function closeDialog(id) {
