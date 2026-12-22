@@ -14,17 +14,18 @@ import (
 )
 
 type Server struct {
-	config         Config
-	paths          pathResolver
-	users          *userStore
-	auth           *authenticator
-	recent         *recentStore
-	uploads        *uploadManager
-	transfer       *transferManager
-	openclaw       *openClawController
-	tokenUsage     *tokenUsageService
-	archiveTickets *archiveTicketStore
-	handler        http.Handler
+	config          Config
+	paths           pathResolver
+	users           *userStore
+	auth            *authenticator
+	recent          *recentStore
+	uploads         *uploadManager
+	transfer        *transferManager
+	openclaw        *openClawController
+	tokenUsage      *tokenUsageService
+	downloadLimiter *outboundRateLimiter
+	archiveTickets  *archiveTicketStore
+	handler         http.Handler
 }
 
 func NewServer(config Config) (http.Handler, error) {
@@ -45,15 +46,17 @@ func NewServer(config Config) (http.Handler, error) {
 	recent := newRecentStore(metadataDirectory, paths, config.MaxPreviewSize)
 	openclaw := newOpenClawController(config.OpenClawContainer, config.DockerSocketPath, config.HostMetricsURL)
 	tokenUsage := newTokenUsageService(config.StorageRoot, metadataDirectory)
+	downloadLimiter := newOutboundRateLimiter(metadataDirectory, config.LANTransferOrigin, config.ExternalDownloadLimitKBps)
 	server := &Server{
-		config:         config,
-		paths:          paths,
-		users:          users,
-		auth:           newAuthenticator(config.Password, config.CookieSecure, openclaw.enabled(), tokenUsage, users),
-		recent:         recent,
-		openclaw:       openclaw,
-		tokenUsage:     tokenUsage,
-		archiveTickets: newArchiveTicketStore(),
+		config:          config,
+		paths:           paths,
+		users:           users,
+		auth:            newAuthenticator(config.Password, config.CookieSecure, openclaw.enabled(), tokenUsage, users),
+		recent:          recent,
+		openclaw:        openclaw,
+		tokenUsage:      tokenUsage,
+		downloadLimiter: downloadLimiter,
+		archiveTickets:  newArchiveTicketStore(),
 	}
 	transfer, err := newTransferManager(metadataDirectory, config)
 	if err != nil {
@@ -130,6 +133,8 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /api/admin/openclaw/action", s.handleOpenClawAction)
 	mux.HandleFunc("GET /api/admin/token-providers", s.handleListTokenProviders)
 	mux.HandleFunc("PUT /api/admin/token-providers/aliases", s.handleSaveTokenProviderAliases)
+	mux.HandleFunc("GET /api/admin/settings", s.handleGetAdminSettings)
+	mux.HandleFunc("PUT /api/admin/settings", s.handleUpdateAdminSettings)
 	mux.HandleFunc("GET /api/token-usage", s.handleTokenUsage)
 
 	mux.HandleFunc("GET /api/files", s.handleListFiles)

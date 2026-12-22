@@ -10,6 +10,7 @@ import {
   listFiles,
   listTokenProviders,
   listUsers,
+  loadAdminSettings,
   loadOpenClawStatus,
   loadRecent,
   loadStructuredPreview,
@@ -22,6 +23,7 @@ import {
   probeTransferEndpoint,
   renameSelection,
   runOpenClawAction,
+  saveAdminSettings,
   saveTokenProviderAliases,
   session,
   updateUser,
@@ -114,6 +116,9 @@ const elements = {
   usersLoading: document.querySelector("#users-loading"),
   refreshUsersButton: document.querySelector("#refresh-users-button"),
   newUserButton: document.querySelector("#new-user-button"),
+  rateLimitForm: document.querySelector("#rate-limit-form"),
+  externalDownloadLimitInput: document.querySelector("#external-download-limit-input"),
+  saveRateLimitButton: document.querySelector("#save-rate-limit-button"),
   userDialog: document.querySelector("#user-dialog"),
   userForm: document.querySelector("#user-form"),
   userDialogTitle: document.querySelector("#user-dialog-title"),
@@ -294,6 +299,7 @@ function bindEvents() {
   elements.refreshFilesButton.addEventListener("click", () => loadDirectory(state.currentPath));
   elements.refreshRecentButton.addEventListener("click", refreshRecent);
   elements.refreshUsersButton.addEventListener("click", refreshUsers);
+  elements.rateLimitForm?.addEventListener("submit", handleSaveRateLimit);
   elements.newUserButton.addEventListener("click", openCreateUserDialog);
   elements.usersList.addEventListener("click", handleUserAction);
   elements.userForm.addEventListener("submit", handleSaveUser);
@@ -1248,18 +1254,59 @@ async function refreshUsers() {
   elements.usersLoading.hidden = false;
   elements.usersEmpty.hidden = true;
   try {
-    const [response, providersResponse] = await Promise.all([
+    const [response, providersResponse, settingsResponse] = await Promise.all([
       listUsers(),
       listTokenProviders().catch(() => ({ providers: [], aliases: {} })),
+      loadAdminSettings().catch(() => null),
     ]);
     state.users = response.users || [];
     state.availableTokenProviders = providersResponse?.providers || [];
     state.tokenProviderAliases = providersResponse?.aliases || {};
+    if (settingsResponse && typeof settingsResponse.externalDownloadLimitKBps === "number") {
+      renderExternalDownloadLimit(settingsResponse.externalDownloadLimitKBps);
+    }
     renderUsers();
   } catch (error) {
     showToast("无法读取用户列表", error?.message || "请求失败");
   } finally {
     elements.usersLoading.hidden = true;
+  }
+}
+
+function renderExternalDownloadLimit(kbps) {
+  if (!elements.externalDownloadLimitInput) return;
+  if (kbps <= 0) {
+    elements.externalDownloadLimitInput.value = "0";
+    return;
+  }
+  const mbps = kbps / 1024;
+  elements.externalDownloadLimitInput.value = Number.isInteger(mbps)
+    ? String(mbps)
+    : mbps.toFixed(2).replace(/\.?0+$/, "");
+}
+
+async function handleSaveRateLimit(event) {
+  event.preventDefault();
+  if (!isAdmin() || !elements.externalDownloadLimitInput) return;
+  const mbps = Number(elements.externalDownloadLimitInput.value);
+  if (!Number.isFinite(mbps) || mbps < 0) {
+    showToast("输入无效", "请输入大于或等于 0 的限速数值");
+    return;
+  }
+  const kbps = Math.round(mbps * 1024);
+  elements.saveRateLimitButton.disabled = true;
+  try {
+    const saved = await saveAdminSettings({ externalDownloadLimitKBps: kbps });
+    const actualKBps = saved?.externalDownloadLimitKBps ?? kbps;
+    renderExternalDownloadLimit(actualKBps);
+    showToast(
+      "限速已生效",
+      actualKBps > 0 ? `外网总下载已限制为 ${(actualKBps / 1024).toFixed(2).replace(/\.?0+$/, "")} MB/s` : "已取消外网下载限速",
+    );
+  } catch (error) {
+    showToast("保存失败", error?.message || "请求失败");
+  } finally {
+    elements.saveRateLimitButton.disabled = false;
   }
 }
 

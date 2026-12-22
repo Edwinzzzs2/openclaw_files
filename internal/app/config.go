@@ -31,28 +31,30 @@ type Config struct {
 	STUNTransferDomain   string
 	STUNWebhookToken     string
 	TransferSigningKey   string
-	OpenClawContainer    string
-	DockerSocketPath     string
-	HostMetricsURL       string
+	OpenClawContainer         string
+	DockerSocketPath          string
+	HostMetricsURL            string
+	ExternalDownloadLimitKBps int64
 }
 
 func LoadConfig() (Config, error) {
 	cfg := Config{
-		ListenAddr:         envOrDefault("LISTEN_ADDR", ":8080"),
-		StorageRoot:        envOrDefault("STORAGE_ROOT", "/data"),
-		HostPathPrefix:     strings.TrimSpace(os.Getenv("HOST_PATH_PREFIX")),
-		Password:           os.Getenv("APP_PASSWORD"),
-		CookieSecure:       envBool("COOKIE_SECURE", false),
-		MaxUploadSize:      envInt64("MAX_UPLOAD_SIZE", defaultMaxUploadSize),
-		MaxPreviewSize:     envInt64("MAX_PREVIEW_SIZE", defaultMaxPreviewSize),
-		UploadChunkSize:    envInt64("UPLOAD_CHUNK_SIZE", defaultChunkSize),
-		LANTransferOrigin:  strings.TrimSpace(os.Getenv("LAN_TRANSFER_ORIGIN")),
-		STUNTransferDomain: strings.TrimSpace(os.Getenv("STUN_TRANSFER_DOMAIN")),
-		STUNWebhookToken:   strings.TrimSpace(os.Getenv("STUN_WEBHOOK_TOKEN")),
-		TransferSigningKey: strings.TrimSpace(os.Getenv("TRANSFER_SIGNING_KEY")),
-		OpenClawContainer:  strings.TrimSpace(os.Getenv("OPENCLAW_CONTAINER")),
-		DockerSocketPath:   envOrDefault("DOCKER_SOCKET_PATH", "/var/run/docker.sock"),
-		HostMetricsURL:     strings.TrimSpace(os.Getenv("HOST_METRICS_URL")),
+		ListenAddr:                envOrDefault("LISTEN_ADDR", ":8080"),
+		StorageRoot:               envOrDefault("STORAGE_ROOT", "/data"),
+		HostPathPrefix:            strings.TrimSpace(os.Getenv("HOST_PATH_PREFIX")),
+		Password:                  os.Getenv("APP_PASSWORD"),
+		CookieSecure:              envBool("COOKIE_SECURE", false),
+		MaxUploadSize:             envInt64("MAX_UPLOAD_SIZE", defaultMaxUploadSize),
+		MaxPreviewSize:            envInt64("MAX_PREVIEW_SIZE", defaultMaxPreviewSize),
+		UploadChunkSize:           envInt64("UPLOAD_CHUNK_SIZE", defaultChunkSize),
+		LANTransferOrigin:         strings.TrimSpace(os.Getenv("LAN_TRANSFER_ORIGIN")),
+		STUNTransferDomain:        strings.TrimSpace(os.Getenv("STUN_TRANSFER_DOMAIN")),
+		STUNWebhookToken:          strings.TrimSpace(os.Getenv("STUN_WEBHOOK_TOKEN")),
+		TransferSigningKey:        strings.TrimSpace(os.Getenv("TRANSFER_SIGNING_KEY")),
+		OpenClawContainer:         strings.TrimSpace(os.Getenv("OPENCLAW_CONTAINER")),
+		DockerSocketPath:          envOrDefault("DOCKER_SOCKET_PATH", "/var/run/docker.sock"),
+		HostMetricsURL:            strings.TrimSpace(os.Getenv("HOST_METRICS_URL")),
+		ExternalDownloadLimitKBps: envInt64("EXTERNAL_DOWNLOAD_LIMIT_KBPS", defaultExternalDownloadLimitKBps),
 	}
 	if cfg.Password == "" {
 		cfg.Password = defaultAdminPassword

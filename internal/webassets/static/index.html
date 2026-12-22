@@ -36,7 +36,7 @@
       </label>
       <p class="form-error" id="login-error" role="alert"></p>
       <button class="button primary block" type="submit">登录</button>
-      <p class="login-version" data-app-version>v1.0.3</p>
+      <p class="login-version" data-app-version>v1.0.4</p>
     </form>
   </section>
 
@@ -44,7 +44,7 @@
     <header class="topbar">
       <div class="topbar-inner">
         <a class="brand" href="#uploads" aria-label="ClawFiles 首页">claw<span>files</span></a>
-        <span class="app-version-pill" data-app-version>v1.0.3</span>
+        <span class="app-version-pill" data-app-version>v1.0.4</span>
         <div class="server-status" id="transfer-status" data-route="checking" aria-live="polite">
           <span class="status-mark" aria-hidden="true"></span>
           <span id="transfer-status-text">检测中</span>
@@ -190,13 +190,26 @@
         <header class="page-heading">
           <div class="heading-copy">
             <h1>权限管理</h1>
-            <p>配置登录用户以及每个用户可见的独立根目录，目录不存在时会自动创建。</p>
+            <p>配置登录用户、独立根目录及外网传输限速策略。</p>
           </div>
           <div class="page-actions">
             <button class="button" id="refresh-users-button" type="button">刷新</button>
             <button class="button primary" id="new-user-button" type="button">新建用户</button>
           </div>
         </header>
+        <form class="rate-limit-card" id="rate-limit-form" aria-label="外网下载限速设置">
+          <div class="rate-limit-copy">
+            <strong>外网下载限速</strong>
+            <span>仅限制从家里向外网发送（下载 / 打包下载共享总带宽），外网上传与局域网传输不限速。填 0 表示不限速。</span>
+          </div>
+          <div class="rate-limit-controls">
+            <label class="rate-limit-input-wrap">
+              <input id="external-download-limit-input" type="number" min="0" max="10240" step="0.1" value="1" aria-label="外网下载限速 MB/s" />
+              <span>MB/s</span>
+            </label>
+            <button class="button primary" id="save-rate-limit-button" type="submit">保存</button>
+          </div>
+        </form>
         <section class="file-panel" aria-label="用户列表">
           <div class="file-header users-header" aria-hidden="true">
             <span>用户</span>

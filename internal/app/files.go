@@ -219,7 +219,7 @@ func (s *Server) handleContent(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "private, no-store")
 	w.Header().Set("X-ClawFiles-Path", url.QueryEscape(relative))
-	http.ServeContent(w, r, name, info.ModTime(), file)
+	http.ServeContent(s.downloadLimiter.wrapDownloadWriter(w, r), r, name, info.ModTime(), file)
 }
 
 func (s *Server) writePathError(w http.ResponseWriter, err error) {

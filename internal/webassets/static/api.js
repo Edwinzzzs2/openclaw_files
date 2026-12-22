@@ -106,6 +106,17 @@ export function saveTokenProviderAliases(aliases) {
   });
 }
 
+export function loadAdminSettings() {
+  return apiFetch("/api/admin/settings");
+}
+
+export function saveAdminSettings(settings) {
+  return apiFetch("/api/admin/settings", {
+    method: "PUT",
+    body: settings,
+  });
+}
+
 export function loadTokenUsage(provider = "") {
   const query = provider ? `?provider=${encodeURIComponent(provider)}` : "";
   return apiFetch(`/api/token-usage${query}`);

@@ -167,7 +167,7 @@ func (s *Server) handleDownloadSelectionArchive(w http.ResponseWriter, r *http.R
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("X-Accel-Buffering", "no")
 
-	writer := zip.NewWriter(w)
+	writer := zip.NewWriter(s.downloadLimiter.wrapDownloadWriter(w, r))
 	for _, target := range targets {
 		if err := s.writeArchiveTarget(paths, writer, target); err != nil {
 			log.Printf("stream selection archive: %v", err)
