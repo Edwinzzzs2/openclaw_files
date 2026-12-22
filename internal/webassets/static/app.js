@@ -102,7 +102,6 @@ const elements = {
   selectAllCheckbox: document.querySelector("#select-all-checkbox"),
   selectionBar: document.querySelector("#selection-bar"),
   selectionCount: document.querySelector("#selection-count"),
-  selectionCountNum: document.querySelector("#selection-count-num"),
   selectionToggleAll: document.querySelector("#selection-toggle-all"),
   selectionDownload: document.querySelector("#selection-download"),
   selectionRename: document.querySelector("#selection-rename"),
@@ -890,9 +889,6 @@ function renderSelectionBar() {
 
   elements.selectionBar.hidden = selected.length === 0 || state.view !== "files";
   elements.selectionCount.textContent = `已选 ${selected.length} 项`;
-  if (elements.selectionCountNum) {
-    elements.selectionCountNum.textContent = String(selected.length);
-  }
   if (elements.selectionToggleAll) {
     elements.selectionToggleAll.textContent = allVisibleSelected ? "取消全选" : "全选";
   }
