@@ -1,4 +1,4 @@
-const CACHE_NAME = "clawfiles-shell-v42";
+const CACHE_NAME = "clawfiles-shell-v43";
 const LEGACY_AUTO_ACTIVATE_MAX_VERSION = 37;
 const LAN_CONNECT_TIMEOUT = 2500;
 const STUN_CONNECT_TIMEOUT = 7000;
@@ -63,6 +63,13 @@ self.addEventListener("fetch", (event) => {
     url.origin === self.location.origin &&
     url.pathname === "/transfer/content"
   ) {
+    if (request.mode === "navigate") {
+      const path = url.searchParams.get("path") || "";
+      const download = url.searchParams.get("download") === "1";
+      const sameOriginURL = `/api/content?path=${encodeURIComponent(path)}${download ? "&download=1" : ""}`;
+      event.respondWith(fetch(sameOriginURL, { credentials: "same-origin", cache: "no-store" }));
+      return;
+    }
     event.respondWith(fetchTransferContent(request, url));
     return;
   }
@@ -71,6 +78,15 @@ self.addEventListener("fetch", (event) => {
     url.origin === self.location.origin &&
     url.pathname.startsWith("/selection/archive/")
   ) {
+    if (request.mode === "navigate") {
+      const segments = url.pathname.split("/").filter(Boolean);
+      const id = segments[segments.length - 1] || "";
+      event.respondWith(fetch(`/api/selection/archive/${encodeURIComponent(id)}`, {
+        credentials: "same-origin",
+        cache: "no-store",
+      }));
+      return;
+    }
     event.respondWith(fetchSelectionArchive(url));
     return;
   }

@@ -244,23 +244,26 @@ func requireApplicationRequestHeader(next http.Handler) http.Handler {
 func (s *Server) securityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		connectSource := "'self'"
+		frameSource := "'self'"
 		if r.Host != "" {
 			connectSource += " ws://" + r.Host + " wss://" + r.Host
 		}
 		if s.config.LANTransferOrigin != "" {
 			connectSource += " " + s.config.LANTransferOrigin
+			frameSource += " " + s.config.LANTransferOrigin
 			if wsLAN := toWebSocketOrigin(s.config.LANTransferOrigin); wsLAN != "" {
 				connectSource += " " + wsLAN
 			}
 		}
 		if s.transfer.enabled() {
 			connectSource += " https://" + s.config.STUNTransferDomain + ":* wss://" + s.config.STUNTransferDomain + ":*"
+			frameSource += " https://" + s.config.STUNTransferDomain + ":*"
 			for _, shardDomain := range s.transfer.shardDomains() {
 				connectSource += " https://" + shardDomain + ":* wss://" + shardDomain + ":*"
 			}
 		}
 		w.Header().Set("Content-Security-Policy",
-			"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; frame-src 'self'; connect-src "+connectSource+"; object-src 'none'; base-uri 'none'; form-action 'self'")
+			"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; frame-src "+frameSource+"; connect-src "+connectSource+"; object-src 'none'; base-uri 'none'; form-action 'self'")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Frame-Options", "SAMEORIGIN")

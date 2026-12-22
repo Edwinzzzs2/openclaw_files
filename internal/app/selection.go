@@ -161,8 +161,8 @@ func (s *Server) handleDownloadSelectionArchive(w http.ResponseWriter, r *http.R
 
 	name := "clawfiles-" + time.Now().Format("20060102-150405") + ".zip"
 	w.Header().Set("Content-Type", "application/zip")
-	w.Header().Set("Content-Disposition",
-		fmt.Sprintf("attachment; filename*=UTF-8''%s", url.PathEscape(name)))
+	w.Header().Set("Content-Disposition", contentDispositionHeader("attachment", name))
+	w.Header().Set("X-Download-Options", "noopen")
 	w.Header().Set("Cache-Control", "private, no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("X-Accel-Buffering", "no")

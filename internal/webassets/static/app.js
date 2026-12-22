@@ -11,6 +11,8 @@ import {
   listTokenProviders,
   listUsers,
   loadAdminSettings,
+  loadArchiveTransferPlan,
+  loadContentTransferPlan,
   loadOpenClawStatus,
   loadRecent,
   loadStructuredPreview,
@@ -34,7 +36,7 @@ const TRANSFER_DISCOVERY_TIMEOUT = 5000;
 const LAN_STATUS_TIMEOUT = 4000;
 const LAN_RECOVERY_TIMEOUT = 15000;
 const STUN_STATUS_TIMEOUT = 7000;
-const IOS_NATIVE_SAVE_LIMIT = 64 * 1024 * 1024;
+const IOS_NATIVE_SAVE_LIMIT = 128 * 1024 * 1024;
 
 const state = {
   user: null,
@@ -63,6 +65,7 @@ const state = {
   previewEntry: null,
   downloadEntry: null,
   downloadFile: null,
+  downloadResolvedURL: "",
   downloadController: null,
 };
 
@@ -985,13 +988,17 @@ async function downloadSelected() {
       state.currentPath,
       entries.map((entry) => entry.path),
     );
-    const anchor = document.createElement("a");
-    anchor.href = archive.url;
-    anchor.download = "";
-    document.body.append(anchor);
-    anchor.click();
-    anchor.remove();
+    const segments = String(archive?.url || "").split("/").filter(Boolean);
+    const archiveID = segments[segments.length - 1] || "";
+    if (uploadQueue.requiresForeground) {
+      void openArchiveDownloadDialog(archiveID, `打包 ${entries.length} 个项目.zip`, archive.url);
+      return;
+    }
     showToast("正在打包下载", `${entries.length} 个项目`);
+    const resolved = archiveID
+      ? await resolveArchiveDownloadURL(archiveID, archive.url)
+      : { url: archive.url };
+    triggerHiddenFrameDownload(resolved.url || archive.url);
   } catch (error) {
     showToast("无法下载所选项目", error?.message || "请求失败");
   } finally {
@@ -1979,22 +1986,109 @@ function clearPreview() {
 function startDownload(entry) {
   if (uploadQueue.requiresForeground) {
     if (canUseNativeFileSave(entry)) {
-      prepareNativeDownload(entry);
+      void prepareNativeDownload(entry);
     } else {
-      openSystemDownloadDialog(entry);
+      void openSystemDownloadDialog(entry);
     }
     return;
   }
-  triggerSystemDownload(entry);
+  void triggerDesktopFastDownload(entry);
 }
 
-function triggerSystemDownload(entry) {
-  const anchor = document.createElement("a");
-  anchor.href = downloadURL(entry.path);
-  anchor.download = entry.name;
-  document.body.append(anchor);
-  anchor.click();
-  anchor.remove();
+async function resolveBestTransferURL(plan) {
+  if (!plan) return { url: "", crossOrigin: false };
+  if (plan.lanUrl) {
+    try {
+      const origin = new URL(plan.lanUrl).origin;
+      if (state.transferRoute === "lan" || await probeRoute(origin, 1800)) {
+        return { url: plan.lanUrl, crossOrigin: origin !== location.origin };
+      }
+    } catch {
+      // Ignore malformed LAN URL.
+    }
+  }
+  if (plan.directUrl) {
+    try {
+      const origin = new URL(plan.directUrl).origin;
+      if (state.transferRoute === "stun" || await probeRoute(origin, 3500)) {
+        return { url: plan.directUrl, crossOrigin: origin !== location.origin };
+      }
+    } catch {
+      // Ignore malformed STUN URL.
+    }
+  }
+  const fallback = plan.fallbackUrl || "";
+  return { url: fallback, crossOrigin: false };
+}
+
+async function resolveEntryDownloadURL(entry) {
+  const fallback = contentURL(entry.path, true);
+  try {
+    const plan = await loadContentTransferPlan(entry.path, true);
+    const resolved = await resolveBestTransferURL(plan);
+    if (resolved.url) return resolved;
+  } catch {
+    // Fall back to same-origin /api/content.
+  }
+  return { url: fallback, crossOrigin: false };
+}
+
+async function resolveArchiveDownloadURL(archiveID, fallbackURL = "") {
+  const fallback = fallbackURL || `/api/selection/archive/${encodeURIComponent(archiveID)}`;
+  try {
+    const plan = await loadArchiveTransferPlan(archiveID);
+    const resolved = await resolveBestTransferURL(plan);
+    if (resolved.url) return resolved;
+  } catch {
+    // Fall back to same-origin archive endpoint.
+  }
+  return { url: fallback, crossOrigin: false };
+}
+
+async function triggerDesktopFastDownload(entry) {
+  const resolved = await resolveEntryDownloadURL(entry);
+  triggerHiddenFrameDownload(resolved.url);
+}
+
+function triggerHiddenFrameDownload(url) {
+  if (!url) return;
+  let frame = document.getElementById("clawfiles-download-frame");
+  if (!frame) {
+    frame = document.createElement("iframe");
+    frame.id = "clawfiles-download-frame";
+    frame.hidden = true;
+    frame.style.display = "none";
+    frame.setAttribute("aria-hidden", "true");
+    document.body.append(frame);
+  }
+  frame.src = url;
+}
+
+function triggerSafeIOSDownloadURL(url, filename = "") {
+  if (!url) return;
+  let isCrossOrigin = false;
+  try {
+    isCrossOrigin = new URL(url, location.origin).origin !== location.origin;
+  } catch {
+    isCrossOrigin = false;
+  }
+  // In iOS Standalone PWA, opening an off-origin HTTPS URL with target="_blank"
+  // launches the native SFSafariViewController overlay sheet (with its own
+  // "完成/Done" button and native Safari download prompt) without unloading or
+  // white-screening the PWA. For same-origin URLs, use a hidden iframe so the
+  // top-level PWA document never navigates away from index.html.
+  if (isCrossOrigin) {
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.target = "_blank";
+    anchor.rel = "noopener";
+    if (filename) anchor.download = filename;
+    document.body.append(anchor);
+    anchor.click();
+    anchor.remove();
+    return;
+  }
+  triggerHiddenFrameDownload(url);
 }
 
 function canUseNativeFileSave(entry) {
@@ -2005,16 +2099,47 @@ function canUseNativeFileSave(entry) {
     typeof navigator.canShare === "function";
 }
 
-function openSystemDownloadDialog(entry) {
+async function openSystemDownloadDialog(entry) {
   clearDownloadState();
   state.downloadEntry = entry;
   elements.downloadFileName.textContent = entry.name;
-  elements.downloadStatus.textContent =
-    "这个文件较大，将使用 iPhone 系统下载。系统页面打开后，可点分享按钮选择“存储到文件”，左上角 × 可返回。";
+  elements.downloadStatus.textContent = "正在准备高速下载通道…";
   elements.downloadProgress.hidden = true;
   elements.downloadSaveButton.hidden = true;
   elements.downloadDirectButton.hidden = false;
+  elements.downloadDirectButton.disabled = true;
   elements.downloadDialog.showModal();
+
+  const resolved = await resolveEntryDownloadURL(entry);
+  if (!elements.downloadDialog.open || state.downloadEntry !== entry) return;
+  state.downloadResolvedURL = resolved.url;
+  elements.downloadDirectButton.disabled = false;
+  elements.downloadStatus.textContent = resolved.crossOrigin
+    ? "文件较大，点击“使用系统下载”将弹出 iOS 内置浏览器下载面板（下载后点左上角“完成”即可返回，不会白屏）。"
+    : "文件较大，点击“使用系统下载”将在后台拉起系统下载。";
+}
+
+async function openArchiveDownloadDialog(archiveID, displayName, fallbackURL) {
+  clearDownloadState();
+  const pseudoEntry = { name: displayName, path: "", type: "archive" };
+  state.downloadEntry = pseudoEntry;
+  elements.downloadFileName.textContent = displayName;
+  elements.downloadStatus.textContent = "正在准备打包下载通道…";
+  elements.downloadProgress.hidden = true;
+  elements.downloadSaveButton.hidden = true;
+  elements.downloadDirectButton.hidden = false;
+  elements.downloadDirectButton.disabled = true;
+  elements.downloadDialog.showModal();
+
+  const resolved = archiveID
+    ? await resolveArchiveDownloadURL(archiveID, fallbackURL)
+    : { url: fallbackURL, crossOrigin: false };
+  if (!elements.downloadDialog.open || state.downloadEntry !== pseudoEntry) return;
+  state.downloadResolvedURL = resolved.url;
+  elements.downloadDirectButton.disabled = false;
+  elements.downloadStatus.textContent = resolved.crossOrigin
+    ? "打包已就绪，点击“使用系统下载”将弹出 iOS 内置下载面板（点“下载”后点左上角“完成”即可返回）。"
+    : "打包已就绪，点击“使用系统下载”开始下载。";
 }
 
 async function prepareNativeDownload(entry) {
@@ -2022,47 +2147,62 @@ async function prepareNativeDownload(entry) {
   state.downloadEntry = entry;
   state.downloadController = new AbortController();
   elements.downloadFileName.textContent = entry.name;
-  elements.downloadStatus.textContent = `正在准备 ${formatBytes(entry.size)}`;
+  elements.downloadStatus.textContent = `正在准备 ${formatBytes(entry.size)}…`;
   elements.downloadProgress.hidden = false;
   elements.downloadProgress.setAttribute("aria-valuenow", "0");
   elements.downloadProgressFill.style.width = "0%";
   elements.downloadSaveButton.hidden = true;
   elements.downloadDirectButton.hidden = true;
+  elements.downloadDirectButton.disabled = false;
   elements.downloadDialog.showModal();
 
   try {
-    const file = await fetchDownloadFile(
+    const resolved = await resolveEntryDownloadURL(entry);
+    state.downloadResolvedURL = resolved.url;
+    const startedAt = performance.now();
+    let file = await fetchDownloadFile(
       entry,
+      resolved,
       state.downloadController.signal,
       (loaded, total) => {
         if (!elements.downloadDialog.open) return;
         const percent = total > 0 ? Math.min(100, (loaded / total) * 100) : 0;
+        const elapsedSec = Math.max(0.2, (performance.now() - startedAt) / 1000);
+        const speedText = loaded > 65536 ? ` · ${formatBytes(loaded / elapsedSec)}/s` : "";
         elements.downloadProgress.setAttribute("aria-valuenow", String(Math.round(percent)));
         elements.downloadProgressFill.style.width = `${percent}%`;
         elements.downloadStatus.textContent =
-          `正在准备 ${formatBytes(loaded)} / ${formatBytes(total || entry.size)}`;
+          `正在下载 ${formatBytes(loaded)} / ${formatBytes(total || entry.size)}${speedText}`;
       },
     );
     if (!elements.downloadDialog.open) return;
     if (!navigator.canShare({ files: [file] })) {
-      throw new Error("当前系统不支持直接存储这个文件");
+      const genericFile = new File([file], entry.name, {
+        type: "application/octet-stream",
+        lastModified: file.lastModified,
+      });
+      if (navigator.canShare({ files: [genericFile] })) {
+        file = genericFile;
+      }
     }
     state.downloadFile = file;
     elements.downloadProgress.hidden = true;
-    elements.downloadStatus.textContent = "文件已准备好，点击下方按钮后选择“存储到文件”。";
+    elements.downloadStatus.textContent = "下载完成，点击“存储到“文件””可保存到手机或分享给其他应用。";
     elements.downloadSaveButton.hidden = false;
   } catch (error) {
     if (error?.name === "AbortError" || !elements.downloadDialog.open) return;
     elements.downloadProgress.hidden = true;
     elements.downloadStatus.textContent =
-      `${error?.message || "文件准备失败"}，可以改用系统下载。`;
+      `${error?.message || "应用内下载失败"}，可改用系统下载。`;
     elements.downloadDirectButton.hidden = false;
   }
 }
 
-async function fetchDownloadFile(entry, signal, onProgress) {
-  const response = await fetch(downloadURL(entry.path), {
-    credentials: "same-origin",
+async function fetchDownloadFile(entry, resolved, signal, onProgress) {
+  const targetURL = resolved?.url || contentURL(entry.path, true);
+  const crossOrigin = Boolean(resolved?.crossOrigin);
+  const response = await fetch(targetURL, {
+    credentials: crossOrigin ? "omit" : "same-origin",
     cache: "no-store",
     signal,
   });
@@ -2098,10 +2238,23 @@ async function fetchDownloadFile(entry, signal, onProgress) {
 async function savePreparedDownload() {
   if (!state.downloadFile) return;
   try {
-    await navigator.share({
-      files: [state.downloadFile],
-      title: state.downloadFile.name,
-    });
+    if (navigator.canShare?.({ files: [state.downloadFile] })) {
+      await navigator.share({
+        files: [state.downloadFile],
+        title: state.downloadFile.name,
+      });
+      elements.downloadDialog.close();
+      return;
+    }
+    // Fallback to Blob Object URL download without navigating PWA.
+    const blobURL = URL.createObjectURL(state.downloadFile);
+    const anchor = document.createElement("a");
+    anchor.href = blobURL;
+    anchor.download = state.downloadFile.name;
+    document.body.append(anchor);
+    anchor.click();
+    anchor.remove();
+    setTimeout(() => URL.revokeObjectURL(blobURL), 30_000);
     elements.downloadDialog.close();
   } catch (error) {
     if (error?.name !== "AbortError") {
@@ -2113,10 +2266,10 @@ async function savePreparedDownload() {
 
 function useSystemDownload() {
   const entry = state.downloadEntry;
+  const resolvedURL = state.downloadResolvedURL || (entry?.path ? contentURL(entry.path, true) : "");
   elements.downloadDialog.close();
-  if (!entry) return;
-  showToast("系统下载已打开", "如出现文件预览，请使用分享按钮选择“存储到文件”。");
-  triggerSystemDownload(entry);
+  if (!resolvedURL) return;
+  triggerSafeIOSDownloadURL(resolvedURL, entry?.name || "");
 }
 
 function clearDownloadDialog() {
@@ -2129,9 +2282,11 @@ function clearDownloadState() {
   state.downloadController = null;
   state.downloadEntry = null;
   state.downloadFile = null;
+  state.downloadResolvedURL = "";
   elements.downloadProgress.hidden = true;
   elements.downloadSaveButton.hidden = true;
   elements.downloadDirectButton.hidden = true;
+  elements.downloadDirectButton.disabled = false;
 }
 
 function closeDialog(id) {

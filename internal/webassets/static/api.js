@@ -169,6 +169,20 @@ export function prepareSelectionArchive(directory, paths) {
   });
 }
 
+export function loadContentTransferPlan(path, download = true) {
+  return apiFetch("/api/transfer/content", {
+    method: "POST",
+    body: { path, download },
+  });
+}
+
+export function loadArchiveTransferPlan(id) {
+  return apiFetch("/api/selection/archive/plan", {
+    method: "POST",
+    body: { id },
+  });
+}
+
 export function deleteSelection(directory, paths) {
   return apiFetch("/api/selection/delete", {
     method: "POST",

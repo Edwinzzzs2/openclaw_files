@@ -215,7 +215,10 @@ func (s *Server) handleContent(w http.ResponseWriter, r *http.Request) {
 		disposition = "attachment"
 	}
 	w.Header().Set("Content-Type", contentType)
-	w.Header().Set("Content-Disposition", fmt.Sprintf("%s; filename*=UTF-8''%s", disposition, url.PathEscape(name)))
+	w.Header().Set("Content-Disposition", contentDispositionHeader(disposition, name))
+	if disposition == "attachment" {
+		w.Header().Set("X-Download-Options", "noopen")
+	}
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "private, no-store")
 	w.Header().Set("X-ClawFiles-Path", url.QueryEscape(relative))
@@ -233,6 +236,25 @@ func (s *Server) writePathError(w http.ResponseWriter, err error) {
 	default:
 		writeError(w, http.StatusInternalServerError, errors.New("文件系统操作失败"))
 	}
+}
+
+func contentDispositionHeader(disposition, name string) string {
+	var ascii strings.Builder
+	for _, r := range name {
+		switch {
+		case r == '"' || r == '\\' || r < 0x20 || r == 0x7f:
+			continue
+		case r < 0x80:
+			ascii.WriteRune(r)
+		default:
+			ascii.WriteByte('_')
+		}
+	}
+	fallback := strings.TrimSpace(ascii.String())
+	if fallback == "" {
+		fallback = "download"
+	}
+	return fmt.Sprintf(`%s; filename="%s"; filename*=UTF-8''%s`, disposition, fallback, url.PathEscape(name))
 }
 
 func mimeTypeForName(name string) string {
