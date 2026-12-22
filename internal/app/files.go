@@ -173,7 +173,7 @@ func (s *Server) handleCreateFolder(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleContent(w http.ResponseWriter, r *http.Request) {
-	_, paths, err := s.requestPaths(r)
+	principal, paths, err := s.requestPaths(r)
 	if err != nil {
 		s.writePathError(w, err)
 		return
@@ -222,6 +222,11 @@ func (s *Server) handleContent(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "private, no-store")
 	w.Header().Set("X-ClawFiles-Path", url.QueryEscape(relative))
+	if download && r.Method == http.MethodGet {
+		audit, finish := s.beginDownloadAudit(w, r, principal, name, "file", []string{relative})
+		defer finish()
+		w = audit
+	}
 	http.ServeContent(s.downloadLimiter.wrapDownloadWriter(w, r), r, name, info.ModTime(), file)
 }
 

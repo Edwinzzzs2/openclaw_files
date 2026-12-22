@@ -177,15 +177,22 @@ func (s *Server) handleDownloadSelectionArchive(w http.ResponseWriter, r *http.R
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("X-Accel-Buffering", "no")
 
-	writer := zip.NewWriter(s.downloadLimiter.wrapDownloadWriter(w, r))
+	if r.Method == http.MethodHead {
+		return
+	}
+	audit, finish := s.beginDownloadAudit(w, r, principal, name, "zip", append([]string(nil), ticket.paths...))
+	defer finish()
+	writer := zip.NewWriter(s.downloadLimiter.wrapDownloadWriter(audit, r))
 	for _, target := range targets {
 		if err := s.writeArchiveTarget(paths, writer, target); err != nil {
+			audit.failed = true
 			log.Printf("stream selection archive: %v", err)
 			_ = writer.Close()
 			return
 		}
 	}
 	if err := writer.Close(); err != nil {
+		audit.failed = true
 		log.Printf("close selection archive: %v", err)
 	}
 }

@@ -8,6 +8,7 @@ import {
   downloadURL,
   extractSelection,
   listFiles,
+  listDownloadAudit,
   listTokenProviders,
   listUsers,
   loadAdminSettings,
@@ -54,6 +55,9 @@ const state = {
   tokenUsageData: null,
   tokenUsageBusy: false,
   users: [],
+  usersTab: "accounts",
+  auditOffset: 0,
+  auditNextOffset: 0,
   editingUser: null,
   deletingUsername: "",
   currentPath: "",
@@ -71,6 +75,7 @@ const state = {
 };
 
 let nextDownloadTaskID = 1;
+let downloadAuditRequestID = 0;
 
 const uploadQueue = new UploadQueue();
 const elements = {
@@ -325,7 +330,29 @@ function bindEvents() {
   });
   elements.refreshFilesButton.addEventListener("click", () => loadDirectory(state.currentPath));
   elements.refreshRecentButton.addEventListener("click", refreshRecent);
-  elements.refreshUsersButton.addEventListener("click", refreshUsers);
+  elements.refreshUsersButton.addEventListener("click", refreshUsersView);
+  document.querySelector("#users-subnav").addEventListener("click", (event) => {
+    const button = event.target.closest("[data-users-tab]");
+    if (button && isAdmin()) switchUsersTab(button.dataset.usersTab);
+  });
+  const auditForm = document.querySelector("#download-audit-filters");
+  auditForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+    state.auditOffset = 0;
+    void refreshDownloadAudit();
+  });
+  auditForm.addEventListener("reset", () => {
+    state.auditOffset = 0;
+    queueMicrotask(() => void refreshDownloadAudit());
+  });
+  document.querySelector("#download-audit-prev").addEventListener("click", () => {
+    state.auditOffset = Math.max(0, state.auditOffset - 50);
+    void refreshDownloadAudit();
+  });
+  document.querySelector("#download-audit-next").addEventListener("click", () => {
+    state.auditOffset = state.auditNextOffset;
+    void refreshDownloadAudit();
+  });
   elements.rateLimitForm?.addEventListener("submit", handleSaveRateLimit);
   elements.newUserButton.addEventListener("click", openCreateUserDialog);
   elements.usersList.addEventListener("click", handleUserAction);
@@ -554,6 +581,8 @@ function applyUserState(user, openclawEnabled = false, tokenUsageEnabled = false
 
 async function enterApplication(user = null, openclawEnabled = false, tokenUsageEnabled = false) {
   applyUserState(user, openclawEnabled, tokenUsageEnabled);
+  loadDownloadHistory();
+  renderDownloadCenter();
   state.currentPath = "";
   state.uploadTarget = "";
   state.selectedPaths.clear();
@@ -664,6 +693,19 @@ function showLogin(message = "") {
   state.uploadTarget = "";
   state.entries = [];
   state.users = [];
+  downloadAuditRequestID++;
+  state.usersTab = "accounts";
+  state.auditOffset = 0;
+  state.auditNextOffset = 0;
+  document.querySelector("#download-audit-list").replaceChildren();
+  document.querySelector("#download-audit-filters").reset();
+  for (const task of state.downloadTasks) {
+    task.status = "cancelled";
+    task.controller?.abort();
+  }
+  state.downloadTasks = [];
+  state.downloadHistory = [];
+  renderDownloadCenter();
   state.availableTokenProviders = [];
   state.tokenProviderAliases = {};
   state.selectedTokenProvider = "";
@@ -697,7 +739,7 @@ function switchView(view, updateHash = true) {
     history.replaceState(null, "", `#${view}`);
   }
   if (view === "recent") refreshRecent();
-  if (view === "users") refreshUsers();
+  if (view === "users") switchUsersTab(state.usersTab);
   if (view === "openclaw") {
     syncOpenClawSubView(true);
   } else {
@@ -1291,6 +1333,76 @@ async function refreshRecent() {
     showToast("无法读取最近上传", error?.message || "请求失败");
   } finally {
     elements.recentLoading.hidden = true;
+  }
+}
+
+function refreshUsersView() {
+  if (state.usersTab === "downloads") return refreshDownloadAudit();
+  return refreshUsers();
+}
+
+function switchUsersTab(tab) {
+  if (!isAdmin()) return;
+  state.usersTab = tab === "downloads" ? "downloads" : "accounts";
+  const downloads = state.usersTab === "downloads";
+  document.querySelector("#users-accounts-panel").hidden = downloads;
+  document.querySelector("#users-downloads-panel").hidden = !downloads;
+  elements.newUserButton.hidden = downloads;
+  document.querySelectorAll("[data-users-tab]").forEach((button) => {
+    const active = button.dataset.usersTab === state.usersTab;
+    button.classList.toggle("active", active);
+    button.setAttribute("aria-selected", String(active));
+  });
+  void refreshUsersView();
+}
+
+async function refreshDownloadAudit() {
+  if (!isAdmin() || state.usersTab !== "downloads") return;
+  const requestID = ++downloadAuditRequestID;
+  const form = document.querySelector("#download-audit-filters");
+  const data = new FormData(form);
+  const list = document.querySelector("#download-audit-list");
+  const message = document.querySelector("#download-audit-message");
+  const prev = document.querySelector("#download-audit-prev");
+  const next = document.querySelector("#download-audit-next");
+  list.replaceChildren();
+  message.hidden = false;
+  message.textContent = "正在读取下载记录…";
+  prev.disabled = true;
+  next.disabled = true;
+  const filters = {offset: String(state.auditOffset), username: data.get("username"), filename: data.get("filename"), status: data.get("status")};
+  if (data.get("from")) filters.from = new Date(data.get("from") + "T00:00:00").toISOString();
+  if (data.get("until")) {
+    const day = new Date(data.get("until") + "T00:00:00");
+    day.setDate(day.getDate() + 1);
+    filters.until = day.toISOString();
+  }
+  try {
+    const response = await listDownloadAudit(filters);
+    if (requestID !== downloadAuditRequestID || !isAdmin() || state.usersTab !== "downloads") return;
+    const records = response.records || [];
+    const labels = {complete:"传输完成", partial:"分段传输", interrupted:"已中断", failed:"失败"};
+    list.innerHTML = records.map((record) => {
+      const paths = (record.paths || []).map((path) => `<li>${escapeHTML(path)}</li>`).join("");
+      const details = record.kind === "zip" && paths ? `<details><summary>查看所选文件 / 文件夹</summary><ul>${paths}</ul></details>` : "";
+      return `<div class="audit-row">
+        <div class="audit-filename"><strong>${escapeHTML(record.username)}</strong><span>${escapeHTML(record.name)}</span>${details}</div>
+        <span class="audit-bytes">${formatBytes(record.bytes || 0)}</span>
+        <span class="audit-network">${record.network === "external" ? "外网" : "局域网"}</span>
+        <span class="audit-status" data-status="${escapeHTML(record.status)}">${labels[record.status] || "未知"}</span>
+        <time class="audit-time" datetime="${escapeHTML(record.finishedAt)}">${formatDate(record.finishedAt)}</time>
+      </div>`;
+    }).join("");
+    message.hidden = records.length > 0;
+    message.textContent = "暂无符合条件的下载记录";
+    state.auditNextOffset = response.nextOffset;
+    prev.disabled = state.auditOffset === 0;
+    next.disabled = !response.hasMore;
+    document.querySelector("#download-audit-page").textContent = `第 ${Math.floor(state.auditOffset / 50) + 1} 页`;
+  } catch (error) {
+    if (requestID !== downloadAuditRequestID || !isAdmin()) return;
+    message.textContent = error?.message || "无法读取下载记录";
+    prev.disabled = state.auditOffset === 0;
   }
 }
 
@@ -2039,6 +2151,7 @@ function startDownload(entry) {
 function enqueueDownloadTask(spec) {
   const task = {
     id: `dl-${nextDownloadTaskID++}`,
+    owner: state.user?.username || "",
     kind: spec.kind,
     name: spec.name,
     path: spec.path || "",
@@ -2363,9 +2476,14 @@ function clearFinishedDownloads() {
   renderDownloadCenter();
 }
 
+function downloadHistoryKey() {
+  return state.user?.username ? DOWNLOAD_HISTORY_KEY + ":" + encodeURIComponent(state.user.username) : "";
+}
+
 function loadDownloadHistory() {
   try {
-    const raw = localStorage.getItem(DOWNLOAD_HISTORY_KEY);
+    const key = downloadHistoryKey();
+    const raw = key ? localStorage.getItem(key) : null;
     const parsed = raw ? JSON.parse(raw) : [];
     state.downloadHistory = Array.isArray(parsed) ? parsed.slice(0, MAX_DOWNLOAD_HISTORY) : [];
   } catch {
@@ -2374,6 +2492,8 @@ function loadDownloadHistory() {
 }
 
 function recordDownloadHistory(task) {
+  const key = downloadHistoryKey();
+  if (!key || task.owner !== state.user?.username) return;
   const record = {
     name: task.name,
     kind: task.kind,
@@ -2387,7 +2507,7 @@ function recordDownloadHistory(task) {
     ...state.downloadHistory.filter((item) => !(item.name === record.name && item.path === record.path && Math.abs(Date.now() - new Date(item.downloadedAt).getTime()) < 3000)),
   ].slice(0, MAX_DOWNLOAD_HISTORY);
   try {
-    localStorage.setItem(DOWNLOAD_HISTORY_KEY, JSON.stringify(state.downloadHistory));
+    localStorage.setItem(key, JSON.stringify(state.downloadHistory));
   } catch {
     // Ignore storage quota errors.
   }
@@ -2396,7 +2516,8 @@ function recordDownloadHistory(task) {
 function clearDownloadHistory() {
   state.downloadHistory = [];
   try {
-    localStorage.removeItem(DOWNLOAD_HISTORY_KEY);
+    const key = downloadHistoryKey();
+    if (key) localStorage.removeItem(key);
   } catch {
     // Ignore.
   }

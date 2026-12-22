@@ -24,6 +24,7 @@ type Server struct {
 	openclaw        *openClawController
 	tokenUsage      *tokenUsageService
 	downloadLimiter *outboundRateLimiter
+	downloadAudit   *downloadAuditStore
 	archiveTickets  *archiveTicketStore
 	handler         http.Handler
 }
@@ -56,6 +57,7 @@ func NewServer(config Config) (http.Handler, error) {
 		openclaw:        openclaw,
 		tokenUsage:      tokenUsage,
 		downloadLimiter: downloadLimiter,
+		downloadAudit:   newDownloadAuditStore(metadataDirectory),
 		archiveTickets:  newArchiveTicketStore(),
 	}
 	transfer, err := newTransferManager(metadataDirectory, config)
@@ -133,6 +135,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /api/admin/openclaw/action", s.handleOpenClawAction)
 	mux.HandleFunc("GET /api/admin/token-providers", s.handleListTokenProviders)
 	mux.HandleFunc("PUT /api/admin/token-providers/aliases", s.handleSaveTokenProviderAliases)
+	mux.HandleFunc("GET /api/admin/download-audit", s.handleListDownloadAudit)
 	mux.HandleFunc("GET /api/admin/settings", s.handleGetAdminSettings)
 	mux.HandleFunc("PUT /api/admin/settings", s.handleUpdateAdminSettings)
 	mux.HandleFunc("GET /api/token-usage", s.handleTokenUsage)

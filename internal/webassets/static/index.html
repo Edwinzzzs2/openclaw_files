@@ -53,7 +53,7 @@
     <header class="topbar">
       <div class="topbar-inner">
         <a class="brand" href="#uploads" aria-label="ClawFiles 首页">claw<span>files</span></a>
-        <span class="app-version-pill" data-app-version>v1.0.6</span>
+        <span class="app-version-pill" data-app-version>v1.0.7</span>
         <div class="server-status" id="transfer-status" data-route="checking" aria-live="polite">
           <span class="status-mark" aria-hidden="true"></span>
           <span id="transfer-status-text">检测中</span>
@@ -210,6 +210,11 @@
             <button class="button primary" id="new-user-button" type="button">新建用户</button>
           </div>
         </header>
+        <div class="openclaw-subnav" id="users-subnav" role="tablist" aria-label="权限管理">
+          <button class="subnav-button active" type="button" role="tab" aria-selected="true" data-users-tab="accounts">用户与设置</button>
+          <button class="subnav-button" type="button" role="tab" aria-selected="false" data-users-tab="downloads">下载记录</button>
+        </div>
+        <div id="users-accounts-panel">
         <form class="rate-limit-card" id="rate-limit-form" aria-label="外网下载限速设置">
           <div class="rate-limit-copy">
             <strong>外网下载限速</strong>
@@ -236,6 +241,29 @@
             <span>点击右上角“新建用户”添加账号。</span>
           </div>
           <div class="loading-state" id="users-loading" hidden>正在读取用户</div>
+        </section>
+        </div>
+        <section id="users-downloads-panel" hidden aria-label="所有用户下载记录">
+          <p class="audit-note">仅管理员可见 · 记录服务端实际发送量，保留最近 90 天（不代表文件已保存至设备）。</p>
+          <form class="audit-filters" id="download-audit-filters">
+            <label class="field"><span>用户</span><input name="username" placeholder="搜索用户名" /></label>
+            <label class="field"><span>文件</span><input name="filename" placeholder="搜索文件名" /></label>
+            <label class="field"><span>开始日期</span><input type="date" name="from" /></label>
+            <label class="field"><span>结束日期</span><input type="date" name="until" /></label>
+            <label class="field"><span>状态</span><select name="status"><option value="">全部</option><option value="complete">传输完成</option><option value="partial">分段传输</option><option value="interrupted">已中断</option><option value="failed">失败</option></select></label>
+            <button type="submit" class="button primary">查询</button>
+            <button type="reset" class="button">重置</button>
+          </form>
+          <div class="file-panel audit-list-panel" aria-live="polite">
+            <div class="audit-header"><span>用户 / 文件</span><span>传输量</span><span>网络</span><span>状态</span><span>下载时间</span></div>
+            <div id="download-audit-list"></div>
+            <div id="download-audit-message" class="empty-state compact">暂无下载记录</div>
+          </div>
+          <div class="audit-pagination">
+            <button class="button" id="download-audit-prev" type="button" disabled>上一页</button>
+            <span id="download-audit-page">第 1 页</span>
+            <button class="button" id="download-audit-next" type="button" disabled>下一页</button>
+          </div>
         </section>
       </section>
 
@@ -546,10 +574,11 @@
         </div>
       </div>
       <div id="download-history-panel" hidden>
+        <p class="audit-note">下载传输元数据会记录到服务端，供管理员查看。</p>
         <div class="download-task-list" id="download-history-list"></div>
         <div class="empty-state compact" id="download-history-empty">
           <strong>暂无下载记录</strong>
-          <span>已下载的文件和打包记录会保存在本地。</span>
+          <span>当前账号的下载历史会保存在此设备。</span>
         </div>
       </div>
     </div>

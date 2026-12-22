@@ -4559,3 +4559,26 @@ code {
     margin-bottom: calc(114px + env(safe-area-inset-bottom));
   }
 }
+
+/* Administrator download history */
+.audit-note { color: var(--text-2); font-size: 13px; margin: 0 0 16px; }
+.audit-filters { display: flex; gap: 10px; flex-wrap: wrap; align-items: end; margin-bottom: 16px; }
+.audit-filters .field { flex: 1 1 130px; min-width: 0; margin: 0; }
+.audit-filters .field input, .audit-filters .field select { width: 100%; min-width: 0; }
+.audit-header, .audit-row { display: grid; grid-template-columns: minmax(150px, 2fr) minmax(72px, 1fr) minmax(65px, 0.65fr) minmax(85px, 0.8fr) minmax(125px, 1.1fr); gap: 12px; padding: 12px 16px; align-items: start; }
+.audit-header { color: var(--text-2); font-size: 12px; background: var(--fill-tertiary); }
+.audit-row { border-top: 1px solid var(--line); font-size: 13px; }
+.audit-filename { display: grid; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
+.audit-filename span, .audit-time { color: var(--text-2); }
+.audit-filename details { color: var(--text-2); font-size: 12px; }
+.audit-filename ul { padding-inline-start: 18px; margin: 5px 0; }
+.audit-pagination { display: flex; align-items: center; justify-content: center; gap: 12px; margin: 16px 0; font-size: 13px; color: var(--text-2); }
+.audit-status[data-status="failed"], .audit-status[data-status="interrupted"] { color: var(--danger, #d64b49); }
+@media (max-width: 680px) {
+  .audit-header { display: none; }
+  .audit-row { grid-template-columns: 1fr 1fr; gap: 8px; }
+  .audit-filename { grid-column: 1 / -1; }
+  .audit-bytes::before { content: "传输量 · "; color: var(--text-2); }
+  .audit-network::before { content: "网络 · "; color: var(--text-2); }
+  .audit-status::before { content: "状态 · "; color: var(--text-2); }
+}
