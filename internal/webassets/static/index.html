@@ -53,7 +53,7 @@
     <header class="topbar">
       <div class="topbar-inner">
         <a class="brand" href="#uploads" aria-label="ClawFiles 首页">claw<span>files</span></a>
-        <span class="app-version-pill" data-app-version>v1.0.7</span>
+        <span class="app-version-pill" data-app-version>v1.0.8</span>
         <div class="server-status" id="transfer-status" data-route="checking" aria-live="polite">
           <span class="status-mark" aria-hidden="true"></span>
           <span id="transfer-status-text">检测中</span>
@@ -336,18 +336,18 @@
           <p class="openclaw-error" id="token-usage-error" role="alert" hidden></p>
 
           <div id="token-overview" hidden>
-            <section class="openclaw-metrics" aria-label="今日用量汇总">
-              <div class="metric-card"><span>今日 Token</span><strong id="overview-tokens"></strong></div>
-              <div class="metric-card"><span>今日费用 (USD)</span><strong id="overview-cost"></strong></div>
-              <div class="metric-card"><span>今日请求数</span><strong id="overview-requests"></strong></div>
-              <div class="metric-card"><span>已统计账号</span><strong id="overview-count"></strong></div>
+            <section class="token-panel cost-summary" aria-label="今日用量汇总">
+              <div class="cost-total"><span>今日总费用 (USD)</span><strong id="overview-cost"></strong></div>
+              <div><span>今日 Token</span><strong id="overview-tokens"></strong></div>
+              <div><span>今日请求数</span><strong id="overview-requests"></strong></div>
+              <div><span>已统计账号</span><strong id="overview-count"></strong></div>
             </section>
             <section class="token-panel token-daily-panel">
               <header class="token-panel-header">
-                <h3>今日用量排行</h3>
+                <h3>各账号今日费用</h3>
                 <select id="token-rank-by" class="provider-pill" aria-label="排行依据">
                   <option value="tokens">按 Token</option>
-                  <option value="cost">按费用</option>
+                  <option value="cost" selected>按费用</option>
                   <option value="requests">按请求数</option>
                 </select>
               </header>

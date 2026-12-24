@@ -3127,24 +3127,20 @@ function renderTokenOverview(data) {
   const by = elements.tokenRankBy.value;
   rows.sort((a, b) => b[by] - a[by]);
   const ranking = rows.map((row, index) => {
-    const percent = totals[by] ? row[by] / totals[by] * 100 : 0;
-    const values = {
-      tokens: `${formatTokens(row.tokens)} tokens`,
-      cost: formatUSD(row.cost),
-      requests: `${formatCount(row.requests)} 次请求`,
-    };
-    const secondary = Object.keys(values).filter(key => key !== by);
+    const percent = totals.cost ? row.cost / totals.cost * 100 : 0;
+    const share = percent > 0 && percent < 0.1 ? "&lt;0.1" : percent.toFixed(1);
     return `
-      <button type="button" class="token-stat-row token-rank-row" data-token-provider="${escapeHTML(row.name)}" title="${escapeHTML(row.name)}">
-        <span class="token-stat-top">
-          <strong class="token-stat-name">${index + 1}. ${row.label}</strong>
-          <span class="token-stat-cost">${values[by]}</span>
+      <button type="button" class="token-rank-row" data-token-provider="${escapeHTML(row.name)}" title="${escapeHTML(row.name)}">
+        <span class="rank-position">${index + 1}</span>
+        <span class="rank-account">
+          <strong class="token-stat-name">${row.label}</strong>
+          <span class="rank-usage">${formatTokens(row.tokens)} Token · ${formatCount(row.requests)} 次请求</span>
         </span>
-        <span class="token-stat-bar"><span data-bar-width="${percent.toFixed(2)}"></span></span>
-        <span class="token-stat-meta">
-          <span>${secondary.map(key => values[key]).join(" · ")}</span>
-          <span>占比 ${percent.toFixed(1)}%</span>
+        <span class="rank-share">
+          <span class="token-stat-bar"><span data-bar-width="${percent.toFixed(2)}"></span></span>
+          <span aria-label="费用占比 ${share}%">${share}%</span>
         </span>
+        <strong class="rank-amount">${formatUSD(row.cost)}</strong>
       </button>`;
   }).join("");
   const warning = failed.length

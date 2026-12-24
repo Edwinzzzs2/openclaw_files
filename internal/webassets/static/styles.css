@@ -3890,12 +3890,64 @@ code {
   gap: 5px;
 }
 
+.cost-summary {
+  display: grid;
+  grid-template-columns: 1.5fr repeat(3, 1fr);
+  align-items: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.cost-summary > div {
+  display: grid;
+  gap: 5px;
+  color: var(--text-2);
+  font-size: 12px;
+}
+
+.cost-summary > div + div {
+  border-left: 1px solid var(--line);
+  padding-left: clamp(16px, 3vw, 40px);
+}
+
+.cost-summary strong {
+  color: var(--text);
+  font-size: 18px;
+}
+
+.cost-summary .cost-total strong {
+  font-size: 34px;
+  letter-spacing: -0.035em;
+}
+
+#token-ranking {
+  gap: 0;
+}
+
 .token-rank-row {
-  padding: 0;
+  display: grid;
+  grid-template-columns: 2ch minmax(0, 1fr) minmax(0, 1.2fr) clamp(124px, 14vw, 168px);
+  align-items: center;
+  gap: 16px;
+  padding: 14px 0;
   border: 0;
+  border-top: 1px solid var(--line);
   background: transparent;
+  color: var(--text-2);
   text-align: left;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
   cursor: pointer;
+}
+
+.rank-account {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+}
+
+.rank-account .token-stat-name {
+  color: var(--text);
+  font-size: 15px;
 }
 
 .token-rank-row:hover .token-stat-name,
@@ -3903,9 +3955,19 @@ code {
   color: var(--accent);
 }
 
-.token-rank-row .token-stat-meta {
-  flex-wrap: wrap;
-  gap: 4px 10px;
+.rank-share {
+  display: grid;
+  grid-template-columns: 1fr 7ch;
+  align-items: center;
+  gap: 8px;
+  text-align: right;
+}
+
+.rank-amount {
+  color: var(--text);
+  font-size: 21px;
+  font-weight: 650;
+  text-align: right;
 }
 
 .token-stat-top {
@@ -3986,6 +4048,59 @@ code {
 }
 
 @media (max-width: 760px) {
+  .cost-summary {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px 6px;
+  }
+
+  .cost-summary .cost-total {
+    grid-column: 1 / -1;
+    padding-bottom: 10px;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .cost-summary > div + div {
+    padding-left: 0;
+    border: 0;
+    font-size: 11px;
+  }
+
+  .cost-summary strong {
+    font-size: 15px;
+  }
+
+  #token-overview .token-panel {
+    padding: 14px;
+  }
+
+  .token-rank-row {
+    grid-template-columns: 2ch minmax(0, 1fr) auto;
+    gap: 6px 8px;
+    padding: 10px 0;
+  }
+
+  .rank-amount {
+    grid-area: 1 / 3;
+    font-size: 19px;
+  }
+
+  .rank-share {
+    grid-column: 2 / -1;
+  }
+
+  #token-ranking {
+    max-height: 50vh;
+    max-height: 50dvh;
+    overflow-y: auto;
+    scrollbar-width: thin;
+    scrollbar-color: var(--text-3) transparent;
+    padding: 4px 6px 8px 2px;
+  }
+
+  #token-ranking > * {
+    flex-shrink: 0;
+  }
+
   .openclaw-subnav {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
