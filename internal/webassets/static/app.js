@@ -53,7 +53,7 @@ const state = {
   tokenProviderAliases: {},
   selectedTokenProvider: "",
   tokenUsageData: null,
-  tokenUsageBusy: false,
+  tokenUsageRequest: 0,
   users: [],
   usersTab: "accounts",
   auditOffset: 0,
@@ -177,6 +177,11 @@ const elements = {
   openclawMemoryLabel: document.querySelector("#openclaw-memory-label"),
   openclawMemoryValue: document.querySelector("#openclaw-memory-value"),
   openclawUpdatedAt: document.querySelector("#openclaw-updated-at"),
+  tokenOverview: document.querySelector("#token-overview"),
+  tokenRanking: document.querySelector("#token-ranking"),
+  tokenRankBy: document.querySelector("#token-rank-by"),
+  tokenMetrics: document.querySelector(".token-metrics"),
+  tokenDailyPanel: document.querySelector("#token-daily-list").closest("section"),
   tokenProviderTabs: document.querySelector("#token-provider-tabs"),
   tokenUsageError: document.querySelector("#token-usage-error"),
   tokenQuotaCard: document.querySelector("#token-quota-card"),
@@ -365,6 +370,8 @@ function bindEvents() {
   elements.refreshOpenClawButton.addEventListener("click", handleOpenClawRefresh);
   elements.openclawSubnav.addEventListener("click", handleOpenClawSubTabClick);
   elements.tokenProviderTabs.addEventListener("click", handleTokenProviderClick);
+  elements.tokenRanking.addEventListener("click", handleTokenProviderClick);
+  elements.tokenRankBy.addEventListener("change", () => renderTokenOverview(state.tokenUsageData));
   elements.openclawPowerSwitch.addEventListener("change", handleOpenClawSwitch);
   elements.openclawRestartButton.addEventListener("click", handleOpenClawRestart);
   elements.openclawConfirmButton.addEventListener("click", confirmOpenClawAction);
@@ -709,7 +716,13 @@ function showLogin(message = "") {
   state.availableTokenProviders = [];
   state.tokenProviderAliases = {};
   state.selectedTokenProvider = "";
+  state.tokenUsageRequest++;
   state.tokenUsageData = null;
+  elements.tokenProviderTabs.innerHTML = "";
+  elements.tokenOverview.hidden = true;
+  elements.tokenRanking.innerHTML = "";
+  elements.tokenUsageUpdatedAt.textContent = "";
+  elements.tokenQuotaCard.hidden = elements.tokenMetrics.hidden = elements.tokenDailyPanel.hidden = true;
   state.openclawStatus = null;
   state.selectedPaths.clear();
   elements.appShell.hidden = true;
@@ -2953,7 +2966,7 @@ function syncOpenClawSubView(shouldLoad = false) {
 
   if (showUsage) {
     elements.openclawViewTitle.textContent = hasContainer ? "小龙虾" : "Token 用量";
-    elements.openclawViewSubtitle.textContent = "查询 sub2api 额度余量、今日与累计 Token 消耗明细。";
+    elements.openclawViewSubtitle.textContent = "查看今日用量排行，选择账号查看额度与消耗明细。";
     stopOpenClawPolling();
     if (shouldLoad) {
       void refreshTokenUsage(state.selectedTokenProvider, true);
@@ -2991,33 +3004,35 @@ function handleTokenProviderClick(event) {
   const button = event.target.closest("[data-token-provider]");
   if (!button) return;
   const provider = button.dataset.tokenProvider;
-  if (!provider || provider === state.selectedTokenProvider) return;
-  state.selectedTokenProvider = provider;
+  if (provider === state.selectedTokenProvider && elements.tokenUsageError.hidden && !elements.refreshOpenClawButton.disabled) return;
   void refreshTokenUsage(provider, false);
 }
 
 async function refreshTokenUsage(provider = "", silent = false) {
-  if (!canViewTokenUsage() || state.tokenUsageBusy) return;
-  state.tokenUsageBusy = true;
+  if (!canViewTokenUsage()) return;
+  const request = ++state.tokenUsageRequest;
   elements.refreshOpenClawButton.disabled = true;
   elements.tokenUsageError.hidden = true;
+  elements.tokenUsageUpdatedAt.textContent = "正在查询用量…";
   try {
     const data = await loadTokenUsage(provider);
+    if (request !== state.tokenUsageRequest) return;
     state.tokenUsageData = data;
-    state.selectedTokenProvider = data.provider || provider || "";
+    state.selectedTokenProvider = data.provider || "";
     renderTokenUsage(data);
   } catch (error) {
+    if (request !== state.tokenUsageRequest) return;
     const message = error?.message || "无法获取 Token 用量";
     elements.tokenUsageError.textContent = message;
     elements.tokenUsageError.hidden = false;
-    elements.tokenQuotaCard.dataset.state = "error";
-    elements.tokenStatusText.textContent = "查询失败";
+    elements.tokenUsageUpdatedAt.textContent = "";
+    elements.tokenOverview.hidden = true;
+    elements.tokenQuotaCard.hidden = elements.tokenMetrics.hidden = elements.tokenDailyPanel.hidden = true;
     if (!silent) {
       showToast("Token 用量查询失败", message);
     }
   } finally {
-    state.tokenUsageBusy = false;
-    elements.refreshOpenClawButton.disabled = false;
+    if (request === state.tokenUsageRequest) elements.refreshOpenClawButton.disabled = false;
   }
 }
 
@@ -3081,20 +3096,93 @@ async function handleSaveTokenAliases(event) {
   }
 }
 
+function renderTokenOverview(data) {
+  if (!data?.todayByProvider) return;
+  const rows = [];
+  const failed = [];
+  const totals = { tokens: 0, cost: 0, requests: 0 };
+  for (const name of data.providers) {
+    const label = escapeHTML(formatProviderLabel(name, data.providerLabels));
+    const today = Object.hasOwn(data.todayByProvider, name) && data.todayByProvider[name];
+    if (!today) {
+      failed.push(label);
+      continue;
+    }
+    const row = {
+      name, label,
+      tokens: today.totalTokens,
+      cost: today.actualCost || today.cost,
+      requests: today.requests,
+    };
+    rows.push(row);
+    for (const key of Object.keys(totals)) totals[key] += row[key];
+  }
+
+  const formats = { tokens: formatTokens, cost: formatUSD, requests: formatCount };
+  for (const [key, format] of Object.entries(formats)) {
+    document.getElementById(`overview-${key}`).textContent = rows.length ? format(totals[key]) : "—";
+  }
+  document.getElementById("overview-count").textContent = `${rows.length} / ${data.providers.length}`;
+
+  const by = elements.tokenRankBy.value;
+  rows.sort((a, b) => b[by] - a[by]);
+  const ranking = rows.map((row, index) => {
+    const percent = totals[by] ? row[by] / totals[by] * 100 : 0;
+    const values = {
+      tokens: `${formatTokens(row.tokens)} tokens`,
+      cost: formatUSD(row.cost),
+      requests: `${formatCount(row.requests)} 次请求`,
+    };
+    const secondary = Object.keys(values).filter(key => key !== by);
+    return `
+      <button type="button" class="token-stat-row token-rank-row" data-token-provider="${escapeHTML(row.name)}" title="${escapeHTML(row.name)}">
+        <span class="token-stat-top">
+          <strong class="token-stat-name">${index + 1}. ${row.label}</strong>
+          <span class="token-stat-cost">${values[by]}</span>
+        </span>
+        <span class="token-stat-bar"><span data-bar-width="${percent.toFixed(2)}"></span></span>
+        <span class="token-stat-meta">
+          <span>${secondary.map(key => values[key]).join(" · ")}</span>
+          <span>占比 ${percent.toFixed(1)}%</span>
+        </span>
+      </button>`;
+  }).join("");
+  const warning = failed.length
+    ? `<div class="openclaw-error" role="status">查询失败，未计入统计：${failed.join("、")}</div>`
+    : "";
+  elements.tokenRanking.innerHTML = warning + ranking;
+  applyBarWidths(elements.tokenRanking);
+}
+
 function renderTokenUsage(data) {
   if (!data) return;
   const providers = Array.isArray(data.providers) ? data.providers : [];
   const labelsMap = data.providerLabels || {};
   if (providers.length > 1) {
     elements.tokenProviderTabs.hidden = false;
-    elements.tokenProviderTabs.innerHTML = providers.map((name) => {
-      const label = formatProviderLabel(name, labelsMap);
-      const titleAttr = label !== name ? ` title="${escapeHTML(name)}"` : "";
-      return `<button class="provider-pill${name === data.provider ? " active" : ""}" type="button" data-token-provider="${escapeHTML(name)}"${titleAttr}>${escapeHTML(label)}</button>`;
+    elements.tokenProviderTabs.innerHTML = ["", ...providers].map((name) => {
+      const label = name ? formatProviderLabel(name, labelsMap) : "全部";
+      const titleAttr = name && label !== name ? ` title="${escapeHTML(name)}"` : "";
+      return `<button class="provider-pill${name === state.selectedTokenProvider ? " active" : ""}" type="button" data-token-provider="${escapeHTML(name)}"${titleAttr}>${escapeHTML(label)}</button>`;
     }).join("");
   } else {
     elements.tokenProviderTabs.hidden = true;
     elements.tokenProviderTabs.innerHTML = "";
+  }
+
+  const checkedTime = data.checkedAt
+    ? new Date(data.checkedAt).toLocaleTimeString("zh-CN", { hour12: false })
+    : "";
+  elements.tokenUsageUpdatedAt.textContent = checkedTime
+    ? `数据来源 sub2api · 上次查询 ${checkedTime}`
+    : "数据来源 sub2api";
+
+  const overview = Boolean(data.todayByProvider);
+  elements.tokenOverview.hidden = !overview;
+  elements.tokenQuotaCard.hidden = elements.tokenMetrics.hidden = elements.tokenDailyPanel.hidden = overview;
+  if (overview) {
+    renderTokenOverview(data);
+    return;
   }
 
   const isActive = Boolean(data.isValid) && (!data.status || String(data.status).toLowerCase() === "active");
@@ -3274,13 +3362,6 @@ function renderTokenUsage(data) {
     }).join("");
     applyBarWidths(elements.tokenDailyList);
   }
-
-  const checkedTime = data.checkedAt
-    ? new Date(data.checkedAt).toLocaleTimeString("zh-CN", { hour12: false })
-    : "";
-  elements.tokenUsageUpdatedAt.textContent = checkedTime
-    ? `数据来源 sub2api · 上次查询 ${checkedTime}`
-    : "数据来源 sub2api";
 }
 
 function summarizeDailyUsage(daily) {

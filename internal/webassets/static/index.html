@@ -335,7 +335,27 @@
 
           <p class="openclaw-error" id="token-usage-error" role="alert" hidden></p>
 
-          <section class="token-quota-card" id="token-quota-card" data-state="unknown">
+          <div id="token-overview" hidden>
+            <section class="openclaw-metrics" aria-label="今日用量汇总">
+              <div class="metric-card"><span>今日 Token</span><strong id="overview-tokens"></strong></div>
+              <div class="metric-card"><span>今日费用 (USD)</span><strong id="overview-cost"></strong></div>
+              <div class="metric-card"><span>今日请求数</span><strong id="overview-requests"></strong></div>
+              <div class="metric-card"><span>已统计账号</span><strong id="overview-count"></strong></div>
+            </section>
+            <section class="token-panel token-daily-panel">
+              <header class="token-panel-header">
+                <h3>今日用量排行</h3>
+                <select id="token-rank-by" class="provider-pill" aria-label="排行依据">
+                  <option value="tokens">按 Token</option>
+                  <option value="cost">按费用</option>
+                  <option value="requests">按请求数</option>
+                </select>
+              </header>
+              <div class="token-stat-list" id="token-ranking"></div>
+            </section>
+          </div>
+
+          <section hidden class="token-quota-card" id="token-quota-card" data-state="unknown">
             <div class="token-quota-header">
               <div class="token-quota-title">
                 <div class="token-badges-row">
@@ -360,7 +380,7 @@
             <div class="token-sub-windows" id="token-sub-windows" hidden></div>
           </section>
 
-          <section class="openclaw-metrics token-metrics" aria-label="Token 消耗汇总">
+          <section hidden class="openclaw-metrics token-metrics" aria-label="Token 消耗汇总">
             <article class="metric-card">
               <span id="token-metric-1-label">今日费用</span>
               <strong id="token-today-cost">--</strong>
@@ -383,7 +403,7 @@
             </article>
           </section>
 
-          <section class="token-panel token-daily-panel" aria-label="近 7 天用量">
+          <section hidden class="token-panel token-daily-panel" aria-label="近 7 天用量">
             <header class="token-panel-header">
               <h3>近 7 天用量</h3>
               <span id="token-daily-count"></span>

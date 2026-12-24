@@ -76,6 +76,7 @@ type tokenDailyUsage struct {
 }
 
 type tokenUsageResponse struct {
+	hasToday       bool
 	Provider       string                  `json:"provider"`
 	ProviderLabel  string                  `json:"providerLabel"`
 	Providers      []string                `json:"providers"`
@@ -307,7 +308,7 @@ func (t *tokenUsageService) fetchUsage(ctx context.Context, provider openClawPro
 			AverageDurationMs float64 `json:"average_duration_ms"`
 			RPM               float64 `json:"rpm"`
 			TPM               float64 `json:"tpm"`
-			Today             struct {
+			Today             *struct {
 				Requests            int64   `json:"requests"`
 				InputTokens         int64   `json:"input_tokens"`
 				OutputTokens        int64   `json:"output_tokens"`
@@ -369,16 +370,6 @@ func (t *tokenUsageService) fetchUsage(ctx context.Context, provider openClawPro
 		RPM:       raw.Usage.RPM,
 		TPM:       raw.Usage.TPM,
 		AvgMs:     raw.Usage.AverageDurationMs,
-		Today: tokenUsageTotals{
-			Requests:            raw.Usage.Today.Requests,
-			InputTokens:         raw.Usage.Today.InputTokens,
-			OutputTokens:        raw.Usage.Today.OutputTokens,
-			CacheReadTokens:     raw.Usage.Today.CacheReadTokens,
-			CacheCreationTokens: raw.Usage.Today.CacheCreationTokens,
-			TotalTokens:         raw.Usage.Today.TotalTokens,
-			Cost:                raw.Usage.Today.Cost,
-			ActualCost:          raw.Usage.Today.ActualCost,
-		},
 		Total: tokenUsageTotals{
 			Requests:            raw.Usage.Total.Requests,
 			InputTokens:         raw.Usage.Total.InputTokens,
@@ -392,6 +383,19 @@ func (t *tokenUsageService) fetchUsage(ctx context.Context, provider openClawPro
 		ModelStats: make([]tokenModelStat, 0, len(raw.ModelStats)),
 		DailyUsage: make([]tokenDailyUsage, 0, len(raw.DailyUsage)),
 		CheckedAt:  time.Now().UTC(),
+	}
+	if raw.Usage.Today != nil {
+		result.hasToday = true
+		result.Today = tokenUsageTotals{
+			Requests:            raw.Usage.Today.Requests,
+			InputTokens:         raw.Usage.Today.InputTokens,
+			OutputTokens:        raw.Usage.Today.OutputTokens,
+			CacheReadTokens:     raw.Usage.Today.CacheReadTokens,
+			CacheCreationTokens: raw.Usage.Today.CacheCreationTokens,
+			TotalTokens:         raw.Usage.Today.TotalTokens,
+			Cost:                raw.Usage.Today.Cost,
+			ActualCost:          raw.Usage.Today.ActualCost,
+		}
 	}
 	if raw.Quota != nil {
 		result.Quota = &tokenUsageQuota{
@@ -524,6 +528,25 @@ func (s *Server) handleTokenUsage(w http.ResponseWriter, r *http.Request) {
 		names = append(names, p.Name)
 	}
 	requested := strings.TrimSpace(r.URL.Query().Get("provider"))
+	aliases := s.tokenUsage.loadAliases()
+	labels := make(map[string]string, len(names))
+	for _, name := range names {
+		if alias := aliases[name]; alias != "" {
+			labels[name] = alias
+		} else {
+			labels[name] = name
+		}
+	}
+	if requested == "" && r.URL.Query().Get("overview") == "1" && len(allowed) > 1 {
+		today := s.tokenUsage.fetchTodayByProvider(r.Context(), allowed)
+		writeJSON(w, http.StatusOK, map[string]any{
+			"providers":       names,
+			"providerLabels":  labels,
+			"todayByProvider": today,
+			"checkedAt":       time.Now().UTC(),
+		})
+		return
+	}
 	selected := allowed[0]
 	if requested != "" {
 		found := false
@@ -544,16 +567,41 @@ func (s *Server) handleTokenUsage(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadGateway, err)
 		return
 	}
-	aliases := s.tokenUsage.loadAliases()
-	labels := make(map[string]string, len(names))
-	for _, name := range names {
-		if alias := aliases[name]; alias != "" {
-			labels[name] = alias
-		} else {
-			labels[name] = name
-		}
-	}
 	result.ProviderLabels = labels
 	result.ProviderLabel = labels[selected.Name]
 	writeJSON(w, http.StatusOK, result)
+}
+
+// Missing entries indicate failed queries, distinct from accounts with zero usage.
+func (t *tokenUsageService) fetchTodayByProvider(ctx context.Context, providers []openClawProviderConfig) map[string]tokenUsageTotals {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+
+	today := make(map[string]tokenUsageTotals, len(providers))
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	jobs := make(chan openClawProviderConfig)
+	for range min(6, len(providers)) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for provider := range jobs {
+				usage, err := t.fetchUsage(ctx, provider, nil)
+				if err == nil && usage.hasToday {
+					mu.Lock()
+					today[provider.Name] = usage.Today
+					mu.Unlock()
+				}
+			}
+		}()
+	}
+	for _, provider := range providers {
+		if ctx.Err() != nil {
+			break
+		}
+		jobs <- provider
+	}
+	close(jobs)
+	wg.Wait()
+	return today
 }

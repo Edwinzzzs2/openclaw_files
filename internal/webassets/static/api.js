@@ -122,7 +122,7 @@ export function saveAdminSettings(settings) {
 }
 
 export function loadTokenUsage(provider = "") {
-  const query = provider ? `?provider=${encodeURIComponent(provider)}` : "";
+  const query = provider ? `?provider=${encodeURIComponent(provider)}` : "?overview=1";
   return apiFetch(`/api/token-usage${query}`);
 }
 

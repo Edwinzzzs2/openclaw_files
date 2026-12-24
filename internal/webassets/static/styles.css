@@ -3890,6 +3890,24 @@ code {
   gap: 5px;
 }
 
+.token-rank-row {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.token-rank-row:hover .token-stat-name,
+.token-rank-row:focus-visible .token-stat-name {
+  color: var(--accent);
+}
+
+.token-rank-row .token-stat-meta {
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+
 .token-stat-top {
   display: flex;
   align-items: baseline;
@@ -4574,11 +4592,114 @@ code {
 .audit-filename ul { padding-inline-start: 18px; margin: 5px 0; }
 .audit-pagination { display: flex; align-items: center; justify-content: center; gap: 12px; margin: 16px 0; font-size: 13px; color: var(--text-2); }
 .audit-status[data-status="failed"], .audit-status[data-status="interrupted"] { color: var(--danger, #d64b49); }
-@media (max-width: 680px) {
+@media (max-width: 760px) {
+  #users-downloads-panel .audit-note {
+    line-height: 1.6;
+  }
+
+  .audit-filters {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px 12px;
+    margin-bottom: 20px;
+  }
+
+  .audit-filters .field {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+
+  .audit-filters .field:has(select) {
+    grid-column: 1 / -1;
+  }
+
+  .audit-filters .field input,
+  .audit-filters .field select {
+    height: 44px;
+    padding-inline: 8px;
+    font-size: 16px;
+  }
+
+  .audit-filters input[type="date"]::-webkit-date-and-time-value {
+    text-align: left;
+  }
+
+  .audit-filters .button,
+  .audit-pagination .button {
+    min-height: 44px;
+  }
+
   .audit-header { display: none; }
-  .audit-row { grid-template-columns: 1fr 1fr; gap: 8px; }
-  .audit-filename { grid-column: 1 / -1; }
+
+  .audit-list-panel {
+    overflow: visible;
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+
+  #download-audit-list {
+    display: grid;
+    gap: 12px;
+  }
+
+  .audit-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 10px;
+    align-items: center;
+    padding: 16px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--surface);
+    line-height: 1.5;
+  }
+
+  .audit-filename { display: contents; }
+
+  .audit-filename strong {
+    font-size: 15px;
+    overflow-wrap: anywhere;
+  }
+
+  .audit-status {
+    grid-area: 1 / 2;
+    justify-self: end;
+    padding: 3px 9px;
+    border-radius: 999px;
+    background: var(--fill-tertiary);
+    font-size: 12px;
+  }
+
+  .audit-filename > span,
+  .audit-filename details,
+  .audit-time {
+    grid-column: 1 / -1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .audit-filename > span {
+    color: var(--text);
+    font-size: 14px;
+  }
+
+  .audit-filename summary {
+    padding-block: 6px;
+    color: var(--accent);
+  }
+
+  .audit-network { text-align: right; }
   .audit-bytes::before { content: "传输量 · "; color: var(--text-2); }
-  .audit-network::before { content: "网络 · "; color: var(--text-2); }
-  .audit-status::before { content: "状态 · "; color: var(--text-2); }
+
+  .audit-time {
+    border-top: 1px solid var(--line);
+    padding-top: 10px;
+    font-size: 12px;
+  }
+}
+
+@media (max-width: 359px) {
+  .audit-filters .field { grid-column: 1 / -1; }
+  .audit-pagination { gap: 8px; }
+  .audit-pagination .button { padding-inline: 12px; }
 }

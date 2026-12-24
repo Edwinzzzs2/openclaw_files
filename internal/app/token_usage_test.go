@@ -109,6 +109,18 @@ func TestTokenUsagePermissionsAndParsing(t *testing.T) {
 		t.Fatalf("unexpected providers order: %#v", providersResp.Providers)
 	}
 
+	res = doJSONRequest(t, handler, http.MethodGet, "/api/token-usage?overview=1", nil, adminCookies)
+	var overview struct {
+		TodayByProvider map[string]tokenUsageTotals `json:"todayByProvider"`
+	}
+	if err := json.Unmarshal(res.Body.Bytes(), &overview); err != nil {
+		t.Fatal(err)
+	}
+	today := overview.TodayByProvider
+	if len(today) != 2 || today["sub2api"].TotalTokens != 8000 || today["sub2-yybb"].Requests != 3 {
+		t.Fatalf("unexpected overview: %+v", today)
+	}
+
 	// Admin queries default provider (sub2api) and verifies sorting of modelStats & dailyUsage.
 	res = doJSONRequest(t, handler, http.MethodGet, "/api/token-usage", nil, adminCookies)
 	if res.Code != http.StatusOK {
@@ -174,6 +186,16 @@ func TestTokenUsagePermissionsAndParsing(t *testing.T) {
 	}, adminCookies)
 	if res.Code != http.StatusOK {
 		t.Fatalf("save aliases status=%d body=%s", res.Code, res.Body.String())
+	}
+
+	// A single authorized account keeps its detail view.
+	res = doJSONRequest(t, handler, http.MethodGet, "/api/token-usage?overview=1", nil, yybbCookies)
+	var single tokenUsageResponse
+	if err := json.Unmarshal(res.Body.Bytes(), &single); err != nil {
+		t.Fatal(err)
+	}
+	if len(single.Providers) != 1 || single.Provider != "sub2-yybb" {
+		t.Fatalf("unexpected single account overview: %+v", single)
 	}
 
 	// yybb can query assigned provider sub2-yybb and receives its alias.
