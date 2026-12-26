@@ -102,6 +102,7 @@ type tokenUsageResponse struct {
 
 type tokenUsageService struct {
 	configPath  string
+	weixinPath  string
 	aliasesPath string
 	aliasesMu   sync.RWMutex
 	httpClient  *http.Client
@@ -110,6 +111,7 @@ type tokenUsageService struct {
 func newTokenUsageService(storageRoot, metadataDirectory string) *tokenUsageService {
 	return &tokenUsageService{
 		configPath:  filepath.Join(storageRoot, "openclaw.json"),
+		weixinPath:  strings.TrimSpace(os.Getenv("OPENCLAW_WEIXIN_CONFIG")),
 		aliasesPath: filepath.Join(metadataDirectory, "token_aliases.json"),
 		httpClient: &http.Client{
 			Timeout: 8 * time.Second,
@@ -210,6 +212,16 @@ func (t *tokenUsageService) loadProviders() ([]openClawProviderConfig, error) {
 		}
 		return providers[i].Name < providers[j].Name
 	})
+	if t.weixinPath != "" {
+		if weixin, ok := readWeixinProvider(t.weixinPath); ok {
+			for _, existing := range providers {
+				if existing.APIKey == weixin.APIKey || existing.Name == weixin.Name {
+					return providers, nil
+				}
+			}
+			providers = append(providers, weixin)
+		}
+	}
 	return providers, nil
 }
 
@@ -274,8 +286,7 @@ func (t *tokenUsageService) fetchUsage(ctx context.Context, provider openClawPro
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 2048))
-		return tokenUsageResponse{}, fmt.Errorf("用量接口返回 %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+		return tokenUsageResponse{}, fmt.Errorf("用量接口返回 %d", resp.StatusCode)
 	}
 
 	var raw struct {
