@@ -2522,6 +2522,50 @@ code {
   transition: background-color 180ms var(--ease-apple), color 180ms var(--ease-apple), box-shadow 180ms var(--ease-apple);
 }
 
+@media (min-width: 761px) {
+  .topbar-inner {
+    gap: 14px;
+  }
+
+  .topbar-inner > :is(.user-badge, .icon-button, .logout-button, .desktop-nav) {
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+
+  .search-wrap,
+  .search {
+    min-width: 0;
+  }
+}
+
+@media (min-width: 761px) and (max-width: 1120px) {
+  .topbar-inner { gap: 8px; }
+  .desktop-nav { margin-left: 0; }
+  .nav-button { min-width: 48px; padding-inline: 8px; }
+  .topbar-inner .user-badge { max-width: 92px; }
+}
+
+@media (min-width: 761px) and (max-width: 960px) {
+  .topbar {
+    height: auto;
+  }
+
+  .topbar-inner {
+    flex-wrap: wrap;
+    padding-block: 10px;
+  }
+
+  .search-wrap {
+    order: 1;
+    width: 100%;
+  }
+}
+
+@media (min-width: 761px) and (max-width: 810px) {
+  .topbar-inner { column-gap: 6px; }
+  .nav-button { min-width: 44px; padding-inline: 6px; }
+}
+
 .nav-button::after {
   display: none;
 }
