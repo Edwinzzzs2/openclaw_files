@@ -50,10 +50,11 @@
   </section>
 
   <div id="app-shell" hidden>
+    <div id="pull-refresh" role="status" hidden></div>
     <header class="topbar">
       <div class="topbar-inner">
         <a class="brand" href="#uploads" aria-label="ClawFiles 首页">claw<span>files</span></a>
-        <span class="app-version-pill" data-app-version>v1.0.8</span>
+        <span class="app-version-pill" data-app-version>v1.0.9</span>
         <div class="server-status" id="transfer-status" data-route="checking" aria-live="polite">
           <span class="status-mark" aria-hidden="true"></span>
           <span id="transfer-status-text">检测中</span>
@@ -101,14 +102,16 @@
         </header>
 
         <section class="file-panel" aria-label="文件列表">
-          <div class="file-header">
-            <label class="header-selection">
-              <input id="select-all-checkbox" type="checkbox" aria-label="选择当前列表全部项目" />
-              <span class="checkbox-mark" aria-hidden="true"></span>
-              <span>名称</span>
-            </label>
-            <span>大小</span>
-            <span>修改时间</span>
+          <div class="file-header file-sort" role="group" aria-label="文件排序">
+            <div class="file-sort-name">
+              <label class="header-selection" title="全选">
+                <input id="select-all-checkbox" type="checkbox" aria-label="选择当前列表全部项目" />
+                <span class="checkbox-mark" aria-hidden="true"></span>
+              </label>
+              <button type="button" data-file-sort="name">文件名</button>
+            </div>
+            <button type="button" data-file-sort="size">大小</button>
+            <button type="button" data-file-sort="modifiedAt">修改时间</button>
             <span>操作</span>
           </div>
           <div id="file-list"></div>
@@ -184,10 +187,10 @@
           <button class="button" id="refresh-recent-button" type="button">刷新</button>
         </header>
         <section class="file-panel" aria-label="最近上传">
-          <div class="file-header recent-header" aria-hidden="true">
-            <span>名称</span>
-            <span>大小</span>
-            <span>上传时间</span>
+          <div class="file-header recent-header file-sort" role="group" aria-label="最近上传排序">
+            <button type="button" data-file-sort="name">文件名</button>
+            <button type="button" data-file-sort="size">大小</button>
+            <button type="button" data-file-sort="uploadedAt">上传时间</button>
             <span>操作</span>
           </div>
           <div id="recent-list"></div>
@@ -195,7 +198,10 @@
             <strong>暂无最近上传</strong>
             <span>上传成功的文件会出现在这里。</span>
           </div>
-          <div class="loading-state" id="recent-loading" hidden>正在读取记录</div>
+          <div class="recent-footer">
+            <span id="recent-loading" role="status" hidden>正在读取记录…</span>
+            <button class="button" id="recent-more" type="button" hidden>加载更多</button>
+          </div>
         </section>
       </section>
 

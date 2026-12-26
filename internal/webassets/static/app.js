@@ -41,6 +41,10 @@ const IOS_IN_APP_DOWNLOAD_LIMIT = 256 * 1024 * 1024;
 const DOWNLOAD_HISTORY_KEY = "clawfiles-download-history";
 const MAX_DOWNLOAD_HISTORY = 50;
 
+const fileNameOrder = new Intl.Collator("zh-CN", { numeric: true, sensitivity: "base" });
+const recentSort = { key: "uploadedAt", direction: "desc" };
+const fileSort = { key: "modifiedAt", direction: "desc" };
+
 const state = {
   user: null,
   openclawEnabled: false,
@@ -62,6 +66,8 @@ const state = {
   deletingUsername: "",
   currentPath: "",
   entries: [],
+  recentNext: "",
+  recentRequest: 0,
   uploadTarget: "",
   pickerPath: "",
   pickerPurpose: "upload",
@@ -124,6 +130,7 @@ const elements = {
   clearCompletedButton: document.querySelector("#clear-completed-button"),
   recentList: document.querySelector("#recent-list"),
   recentEmpty: document.querySelector("#recent-empty"),
+  recentMore: document.querySelector("#recent-more"),
   recentLoading: document.querySelector("#recent-loading"),
   refreshRecentButton: document.querySelector("#refresh-recent-button"),
   usersList: document.querySelector("#users-list"),
@@ -278,6 +285,15 @@ let pwaUpdateDismissed = false;
 let pwaReloading = false;
 let uploadWakeLock = null;
 
+const recentObserver = "IntersectionObserver" in window
+  ? new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting && state.view === "recent" && state.recentNext &&
+          !elements.recentMore.hidden && !elements.recentMore.dataset.retry) {
+        void loadRecentPage(state.recentNext);
+      }
+    }, { rootMargin: "0px 0px 280px" })
+  : null;
+
 initialize();
 
 async function initialize() {
@@ -307,7 +323,105 @@ async function initialize() {
   }
 }
 
+function refreshCurrentView() {
+  switch (state.view) {
+    case "files": return loadDirectory(state.currentPath);
+    case "recent": return refreshRecent();
+    case "users": return refreshUsersView();
+    case "openclaw": return handleOpenClawRefresh();
+    case "uploads": return detectTransferRoute();
+  }
+}
+
+function bindStandaloneGestures() {
+  if (!navigator.standalone && !matchMedia("(display-mode: standalone)").matches) return;
+  elements.root.classList.add("standalone-gestures");
+  const indicator = document.querySelector("#pull-refresh");
+  const threshold = 80;
+  let gesture = null;
+  let refreshing = false;
+
+  function reset() {
+    gesture = null;
+    if (!refreshing) indicator.hidden = true;
+  }
+
+  document.body.addEventListener("touchstart", (event) => {
+    reset();
+    if (elements.appShell.hidden || event.touches.length !== 1 ||
+        document.querySelector("dialog[open]") || window.getSelection()?.isCollapsed === false ||
+        event.target.closest("input, select, textarea, [contenteditable], nav, .breadcrumbs, .selection-bar")) return;
+    const { clientX: x, clientY: y } = event.touches[0];
+    if (x < 28 || x > window.innerWidth - 28) return;
+
+    const ranking = event.target.closest("#token-ranking");
+    const canPull = !refreshing && window.scrollY <= 0 &&
+      !(ranking?.scrollTop > 0) && !state.selectedPaths.size;
+    let tabs = null;
+    if (state.view === "openclaw" && !state.openclawBusy) {
+      if (event.target.closest("#token-provider-tabs")) tabs = elements.tokenProviderTabs;
+      else if (!elements.openclawSubnav.hidden) tabs = elements.openclawSubnav;
+    }
+    if (canPull || tabs) gesture = { x, y, canPull, tabs, view: state.view, axis: "" };
+  }, { passive: true });
+
+  document.body.addEventListener("touchmove", (event) => {
+    if (!gesture) return;
+    if (event.touches.length !== 1 || !event.cancelable) return reset();
+    const dx = Math.abs(event.touches[0].clientX - gesture.x);
+    const dy = event.touches[0].clientY - gesture.y;
+    if (!gesture.axis) {
+      if (Math.max(dx, Math.abs(dy)) < 6) return;
+      if (gesture.tabs && dx > 1.6 * Math.abs(dy)) gesture.axis = "x";
+      else if (gesture.canPull && dy > 1.6 * dx) gesture.axis = "y";
+      else return reset();
+    }
+    event.preventDefault();
+    if (gesture.axis === "y") {
+      indicator.hidden = false;
+      const message = dy >= threshold ? "松开刷新" : "↓ 下拉刷新";
+      if (indicator.textContent !== message) indicator.textContent = message;
+      indicator.style.transform = `translate(-50%, ${Math.min(0, (dy - threshold) * 0.6)}px)`;
+    }
+  }, { passive: false });
+
+  document.body.addEventListener("touchcancel", reset);
+  document.body.addEventListener("touchend", async (event) => {
+    const start = gesture;
+    reset();
+    if (!start?.axis || start.view !== state.view || elements.appShell.hidden) return;
+    const dx = event.changedTouches[0].clientX - start.x;
+    const dy = event.changedTouches[0].clientY - start.y;
+    if (start.axis === "x") {
+      if (Math.abs(dx) < 54 || Math.abs(dx) < 1.5 * Math.abs(dy)) return;
+      const active = start.tabs.querySelector(".active");
+      const next = dx < 0 ? active?.nextElementSibling : active?.previousElementSibling;
+      if (next) {
+        next.click();
+        window.scrollTo(0, 0);
+      }
+      return;
+    }
+    if (dy < threshold || dy < 1.5 * Math.abs(dx)) return;
+    refreshing = true;
+    indicator.textContent = "正在刷新…";
+    indicator.style.transform = "translate(-50%, 0)";
+    indicator.hidden = false;
+    try {
+      await Promise.all([refreshCurrentView(), new Promise(resolve => setTimeout(resolve, 400))]);
+    } finally {
+      refreshing = false;
+      indicator.hidden = true;
+    }
+  });
+}
+
 function bindEvents() {
+  bindStandaloneGestures();
+  bindFileSort("#files-view", "clawfiles-file-sort", fileSort, sortAndRenderFiles);
+  bindFileSort("#recent-view", "clawfiles-recent-sort", recentSort, refreshRecent);
+  elements.recentMore.addEventListener("click", () => loadRecentPage(state.recentNext));
+  recentObserver?.observe(elements.recentMore);
   elements.pwaUpdateApply?.addEventListener("click", applyPWAUpdate);
   elements.pwaUpdateDismiss?.addEventListener("click", () => {
     pwaUpdateDismissed = true;
@@ -454,7 +568,7 @@ function bindEvents() {
   uploadQueue.addEventListener("complete", (event) => {
     const file = event.detail.result;
     showToast("上传完成", file?.name || event.detail.file.name);
-    refreshRecent();
+    if (state.view === "recent") refreshRecent();
     const uploadedParent = normalizePath(file?.path).split("/").slice(0, -1).join("/");
     if (uploadedParent === normalizePath(state.currentPath)) {
       loadDirectory(state.currentPath);
@@ -699,6 +813,9 @@ function showLogin(message = "") {
   state.currentPath = "";
   state.uploadTarget = "";
   state.entries = [];
+  state.recentRequest++;
+  state.recentNext = "";
+  elements.recentList.replaceChildren();
   state.users = [];
   downloadAuditRequestID++;
   state.usersTab = "accounts";
@@ -770,8 +887,7 @@ async function loadDirectory(path) {
     state.entries = response.entries;
     state.selectedPaths.clear();
     renderBreadcrumbs();
-    renderFiles();
-    renderSelectionBar();
+    sortAndRenderFiles();
   } catch (error) {
     showToast("无法读取目录", error?.message || "请求失败");
   } finally {
@@ -803,6 +919,66 @@ function renderBreadcrumbs() {
   elements.breadcrumbs.innerHTML = fragments.join("");
 }
 
+function bindFileSort(view, storageKey, fileSort, onChange) {
+  const buttons = document.querySelectorAll(`${view} [data-file-sort]`);
+  try {
+    const saved = JSON.parse(localStorage.getItem(storageKey));
+    if (saved && [...buttons].some(button => button.dataset.fileSort === saved.key) &&
+        ["asc", "desc"].includes(saved.direction)) {
+      fileSort.key = saved.key;
+      fileSort.direction = saved.direction;
+    }
+  } catch {
+    // Storage may be unavailable in private browsing.
+  }
+
+  function updateButtons() {
+    buttons.forEach(button => {
+      const active = button.dataset.fileSort === fileSort.key;
+      const order = fileSort.direction === "asc" ? "升序" : "降序";
+      button.dataset.direction = active ? fileSort.direction : "";
+      button.setAttribute("aria-pressed", String(active));
+      button.setAttribute("aria-label", active ? `${button.textContent}，当前${order}，点击反向排序` : `按${button.textContent}排序`);
+    });
+  }
+
+  buttons.forEach(button => button.addEventListener("click", () => {
+    const key = button.dataset.fileSort;
+    if (key === fileSort.key) {
+      fileSort.direction = fileSort.direction === "asc" ? "desc" : "asc";
+    } else {
+      fileSort.key = key;
+      fileSort.direction = key === "name" ? "asc" : "desc";
+    }
+    try {
+      localStorage.setItem(storageKey, JSON.stringify(fileSort));
+    } catch {
+      // Keep the preference in memory for this session.
+    }
+    updateButtons();
+    onChange();
+  }));
+  updateButtons();
+}
+
+function sortAndRenderFiles() {
+  sortFileEntries(state.entries, fileSort);
+  renderFiles();
+}
+
+function sortFileEntries(entries, { key, direction }) {
+  const sign = direction === "asc" ? 1 : -1;
+  entries.sort((a, b) => {
+    if (a.type !== b.type) return a.type === "directory" ? -1 : 1;
+    if (key === "name") return sign * fileNameOrder.compare(a.name, b.name);
+    // Directory metadata size does not represent the size of its contents.
+    const delta = key === "size"
+      ? (a.type === "directory" ? 0 : a.size - b.size)
+      : Date.parse(a[key]) - Date.parse(b[key]);
+    return sign * delta || fileNameOrder.compare(a.name, b.name);
+  });
+}
+
 function renderFiles() {
   const entries = visibleFileEntries();
 
@@ -820,12 +996,10 @@ function fileRowTemplate(entry, recent = false) {
   const uploaderTag = recent && entry.uploadedBy
     ? `<span class="recent-uploader">${escapeHTML(entry.uploadedBy)}</span>`
     : "";
+  const timeLabel = formatDate(recent ? entry.uploadedAt : entry.modifiedAt);
   const mobileMeta = isDirectory
-    ? `文件夹，${formatDate(entry.modifiedAt)}`
-    : `${formatBytes(entry.size)}，${formatDate(recent && entry.uploadedAt ? entry.uploadedAt : entry.modifiedAt)}${recent && entry.uploadedBy ? ` · ${entry.uploadedBy}` : ""}`;
-  const timeLabel = recent && entry.uploadedAt
-    ? formatDate(entry.uploadedAt)
-    : formatDate(entry.modifiedAt);
+    ? `文件夹，${timeLabel}`
+    : `${formatBytes(entry.size)}，${timeLabel}${recent && entry.uploadedBy ? ` · ${entry.uploadedBy}` : ""}`;
   const selected = !recent && state.selectedPaths.has(entry.path);
   const selectionControl = recent
     ? ""
@@ -1333,19 +1507,41 @@ function handleUploadAction(event) {
   }
 }
 
-async function refreshRecent() {
+function refreshRecent() {
+  return loadRecentPage("");
+}
+
+async function loadRecentPage(after) {
+  const request = ++state.recentRequest;
+  if (!after) {
+    state.recentNext = "";
+    elements.recentList.replaceChildren();
+    elements.recentEmpty.hidden = true;
+  }
+  elements.recentMore.hidden = true;
+  elements.recentLoading.textContent = after ? "正在加载更多…" : "正在读取记录…";
   elements.recentLoading.hidden = false;
-  elements.recentEmpty.hidden = true;
   try {
-    const response = await loadRecent();
-    elements.recentList.innerHTML = response.entries
-      .map((entry) => fileRowTemplate({ ...entry, type: "file" }, true))
-      .join("");
-    elements.recentEmpty.hidden = response.entries.length > 0;
+    const response = await loadRecent(recentSort, after);
+    if (request !== state.recentRequest) return;
+    const rows = response.entries.map(entry => fileRowTemplate({ ...entry, type: "file" }, true));
+    elements.recentList.insertAdjacentHTML("beforeend", rows.join(""));
+    state.recentNext = response.next || "";
+    const count = elements.recentList.childElementCount;
+    elements.recentEmpty.hidden = count > 0;
+    elements.recentLoading.hidden = !count || Boolean(state.recentNext);
+    elements.recentLoading.textContent = `已加载全部 ${count} 条记录`;
+    delete elements.recentMore.dataset.retry;
+    elements.recentMore.textContent = "加载更多";
+    elements.recentMore.hidden = !state.recentNext;
   } catch (error) {
-    showToast("无法读取最近上传", error?.message || "请求失败");
-  } finally {
+    if (request !== state.recentRequest) return;
+    if (after && error.status === 409) return refreshRecent();
     elements.recentLoading.hidden = true;
+    elements.recentMore.dataset.retry = "true";
+    elements.recentMore.textContent = "加载失败，点击重试";
+    elements.recentMore.hidden = false;
+    showToast("无法读取最近上传", error?.message || "请求失败");
   }
 }
 
@@ -2994,9 +3190,9 @@ function handleOpenClawSubTabClick(event) {
 
 function handleOpenClawRefresh() {
   if (state.openclawSubTab === "usage" && canViewTokenUsage()) {
-    void refreshTokenUsage(state.selectedTokenProvider, false);
+    return refreshTokenUsage(state.selectedTokenProvider, false);
   } else if (canControlOpenClaw()) {
-    void refreshOpenClawStatus(false);
+    return refreshOpenClawStatus(false);
   }
 }
 

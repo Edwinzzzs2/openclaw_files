@@ -219,8 +219,10 @@ export function loadStructuredPreview(path) {
   return apiFetch(`/api/preview?path=${encodeURIComponent(path)}`);
 }
 
-export function loadRecent() {
-  return apiFetch("/api/recent");
+export function loadRecent({ key, direction }, after = "") {
+  const query = new URLSearchParams({ sort: key, direction });
+  if (after) query.set("after", after);
+  return apiFetch(`/api/recent?${query}`);
 }
 
 export function createUpload({ directory, name, size, lastModified }) {

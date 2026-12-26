@@ -4818,3 +4818,88 @@ code {
   .audit-pagination { gap: 8px; }
   .audit-pagination .button { padding-inline: 12px; }
 }
+
+html.standalone-gestures {
+  overscroll-behavior-y: none;
+}
+
+#pull-refresh {
+  position: fixed;
+  top: calc(env(safe-area-inset-top, 0px) + 66px);
+  left: 50%;
+  z-index: 15;
+  pointer-events: none;
+  padding: 9px 16px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-card);
+  font-size: 13px;
+  font-weight: 560;
+}
+
+.file-sort-name {
+  display: flex;
+  align-items: center;
+}
+
+.file-sort .header-selection {
+  padding-right: 12px;
+  min-height: 36px;
+}
+
+.file-sort button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  justify-self: start;
+  min-height: 36px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-2);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.file-sort button::after {
+  content: "↕";
+  color: var(--text-3);
+}
+
+.file-sort button:hover,
+.file-sort button[aria-pressed="true"] {
+  color: var(--accent);
+}
+
+.file-sort [data-direction="asc"]::after { content: "↑"; color: inherit; }
+.file-sort [data-direction="desc"]::after { content: "↓"; color: inherit; }
+
+@media (max-width: 760px) {
+  .file-sort {
+    display: grid;
+    grid-template-columns: auto auto auto;
+    justify-content: space-between;
+    height: 46px;
+    padding: 0 12px;
+    column-gap: 6px;
+    font-size: 13px;
+  }
+
+  .file-sort > span { display: none; }
+  .file-sort button, .file-sort .header-selection { min-height: 44px; }
+}
+
+.recent-footer {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  color: var(--text-3);
+  font-size: 13px;
+}
+
+.recent-footer > * {
+  margin: 14px;
+  line-height: 24px;
+}
