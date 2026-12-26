@@ -16,7 +16,7 @@ import (
 var staticFiles embed.FS
 
 // AppVersion is the user-visible release version displayed in the UI and /api/health.
-const AppVersion = "1.0.9"
+const AppVersion = "1.0.10"
 
 var (
 	versionOnce sync.Once

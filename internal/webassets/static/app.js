@@ -136,6 +136,7 @@ const elements = {
   usersList: document.querySelector("#users-list"),
   usersEmpty: document.querySelector("#users-empty"),
   usersLoading: document.querySelector("#users-loading"),
+  usersSubnav: document.querySelector("#users-subnav"),
   refreshUsersButton: document.querySelector("#refresh-users-button"),
   newUserButton: document.querySelector("#new-user-button"),
   rateLimitForm: document.querySelector("#rate-limit-form"),
@@ -361,6 +362,8 @@ function bindStandaloneGestures() {
     if (state.view === "openclaw" && !state.openclawBusy) {
       if (event.target.closest("#token-provider-tabs")) tabs = elements.tokenProviderTabs;
       else if (!elements.openclawSubnav.hidden) tabs = elements.openclawSubnav;
+    } else if (state.view === "users" && isAdmin()) {
+      tabs = elements.usersSubnav;
     }
     if (canPull || tabs) gesture = { x, y, canPull, tabs, view: state.view, axis: "" };
   }, { passive: true });
@@ -450,7 +453,7 @@ function bindEvents() {
   elements.refreshFilesButton.addEventListener("click", () => loadDirectory(state.currentPath));
   elements.refreshRecentButton.addEventListener("click", refreshRecent);
   elements.refreshUsersButton.addEventListener("click", refreshUsersView);
-  document.querySelector("#users-subnav").addEventListener("click", (event) => {
+  elements.usersSubnav.addEventListener("click", (event) => {
     const button = event.target.closest("[data-users-tab]");
     if (button && isAdmin()) switchUsersTab(button.dataset.usersTab);
   });
@@ -462,7 +465,7 @@ function bindEvents() {
   });
   auditForm.addEventListener("reset", () => {
     state.auditOffset = 0;
-    queueMicrotask(() => void refreshDownloadAudit());
+    setTimeout(() => void refreshDownloadAudit(), 0);
   });
   document.querySelector("#download-audit-prev").addEventListener("click", () => {
     state.auditOffset = Math.max(0, state.auditOffset - 50);
@@ -1579,10 +1582,13 @@ async function refreshDownloadAudit() {
   message.textContent = "正在读取下载记录…";
   prev.disabled = true;
   next.disabled = true;
-  const filters = {offset: String(state.auditOffset), username: data.get("username"), filename: data.get("filename"), status: data.get("status")};
-  if (data.get("from")) filters.from = new Date(data.get("from") + "T00:00:00").toISOString();
-  if (data.get("until")) {
-    const day = new Date(data.get("until") + "T00:00:00");
+  const filters = { offset: String(state.auditOffset) };
+  const username = data.get("username").trim();
+  if (username) filters.username = username;
+  const date = data.get("date");
+  if (date) {
+    const day = new Date(date + "T00:00:00");
+    filters.from = day.toISOString();
     day.setDate(day.getDate() + 1);
     filters.until = day.toISOString();
   }

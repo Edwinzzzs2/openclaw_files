@@ -54,7 +54,7 @@
     <header class="topbar">
       <div class="topbar-inner">
         <a class="brand" href="#uploads" aria-label="ClawFiles 首页">claw<span>files</span></a>
-        <span class="app-version-pill" data-app-version>v1.0.9</span>
+        <span class="app-version-pill" data-app-version>v1.0.10</span>
         <div class="server-status" id="transfer-status" data-route="checking" aria-live="polite">
           <span class="status-mark" aria-hidden="true"></span>
           <span id="transfer-status-text">检测中</span>
@@ -250,13 +250,10 @@
         </section>
         </div>
         <section id="users-downloads-panel" hidden aria-label="所有用户下载记录">
-          <p class="audit-note">仅管理员可见 · 记录服务端实际发送量，保留最近 90 天（不代表文件已保存至设备）。</p>
+          <p class="audit-note">仅管理员可见 · 保留近 90 天记录。传输量为服务器发送量，不代表文件已保存到设备。</p>
           <form class="audit-filters" id="download-audit-filters">
-            <label class="field"><span>用户</span><input name="username" placeholder="搜索用户名" /></label>
-            <label class="field"><span>文件</span><input name="filename" placeholder="搜索文件名" /></label>
-            <label class="field"><span>开始日期</span><input type="date" name="from" /></label>
-            <label class="field"><span>结束日期</span><input type="date" name="until" /></label>
-            <label class="field"><span>状态</span><select name="status"><option value="">全部</option><option value="complete">传输完成</option><option value="partial">分段传输</option><option value="interrupted">已中断</option><option value="failed">失败</option></select></label>
+            <label class="field"><span>用户</span><input type="search" name="username" placeholder="搜索用户名" autocomplete="off" /></label>
+            <label class="field"><span>日期（可选）</span><input type="date" name="date" /></label>
             <button type="submit" class="button primary">查询</button>
             <button type="reset" class="button">重置</button>
           </form>
