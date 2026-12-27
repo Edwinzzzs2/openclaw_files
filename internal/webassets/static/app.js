@@ -338,13 +338,27 @@ function bindStandaloneGestures() {
   if (!navigator.standalone && !matchMedia("(display-mode: standalone)").matches) return;
   elements.root.classList.add("standalone-gestures");
   const indicator = document.querySelector("#pull-refresh");
+  const content = indicator.closest("main");
+  const label = indicator.querySelector("span");
   const threshold = 80;
+  const holdDistance = 48;
   let gesture = null;
   let refreshing = false;
 
+  function moveContent(distance, phase) {
+    content.classList.toggle("is-pulling", phase === "pull" || phase === "ready");
+    content.style.transform = distance ? `translate3d(0, ${distance}px, 0)` : "";
+    indicator.style.transform = `translate(-50%, ${-distance / 2}px)`;
+    indicator.style.opacity = Math.min(1, Math.max(0, (distance - 8) / 26));
+    if (indicator.dataset.phase !== phase) {
+      indicator.dataset.phase = phase;
+      label.textContent = { pull: "下拉刷新", ready: "松开刷新", loading: "正在刷新…" }[phase] || "";
+    }
+  }
+
   function reset() {
+    if (gesture?.axis === "y") moveContent(0, "");
     gesture = null;
-    if (!refreshing) indicator.hidden = true;
   }
 
   document.body.addEventListener("touchstart", (event) => {
@@ -381,18 +395,17 @@ function bindStandaloneGestures() {
     }
     event.preventDefault();
     if (gesture.axis === "y") {
-      indicator.hidden = false;
-      const message = dy >= threshold ? "松开刷新" : "↓ 下拉刷新";
-      if (indicator.textContent !== message) indicator.textContent = message;
-      indicator.style.transform = `translate(-50%, ${Math.min(0, (dy - threshold) * 0.6)}px)`;
+      // Follow the finger closely at first, then gradually resist longer pulls.
+      const distance = 112 * (1 - Math.exp(-Math.max(0, dy) / 112));
+      moveContent(distance, dy >= threshold ? "ready" : "pull");
     }
   }, { passive: false });
 
   document.body.addEventListener("touchcancel", reset);
   document.body.addEventListener("touchend", async (event) => {
     const start = gesture;
-    reset();
-    if (!start?.axis || start.view !== state.view || elements.appShell.hidden) return;
+    if (!start?.axis || start.view !== state.view || elements.appShell.hidden) return reset();
+    gesture = null;
     const dx = event.changedTouches[0].clientX - start.x;
     const dy = event.changedTouches[0].clientY - start.y;
     if (start.axis === "x") {
@@ -405,16 +418,14 @@ function bindStandaloneGestures() {
       }
       return;
     }
-    if (dy < threshold || dy < 1.5 * Math.abs(dx)) return;
+    if (dy < threshold || dy < 1.5 * Math.abs(dx)) return moveContent(0, "");
     refreshing = true;
-    indicator.textContent = "正在刷新…";
-    indicator.style.transform = "translate(-50%, 0)";
-    indicator.hidden = false;
+    moveContent(holdDistance, "loading");
     try {
       await Promise.all([refreshCurrentView(), new Promise(resolve => setTimeout(resolve, 400))]);
     } finally {
       refreshing = false;
-      indicator.hidden = true;
+      moveContent(0, "");
     }
   });
 }
