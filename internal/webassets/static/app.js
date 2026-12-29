@@ -8,7 +8,7 @@ import {
   downloadURL,
   extractSelection,
   listFiles,
-  listDownloadAudit,
+  listOperationAudit,
   listTokenProviders,
   listUsers,
   loadAdminSettings,
@@ -81,7 +81,7 @@ const state = {
 };
 
 let nextDownloadTaskID = 1;
-let downloadAuditRequestID = 0;
+let operationAuditRequestID = 0;
 
 const uploadQueue = new UploadQueue();
 const elements = {
@@ -473,19 +473,19 @@ function bindEvents() {
   auditForm.addEventListener("submit", (event) => {
     event.preventDefault();
     state.auditOffset = 0;
-    void refreshDownloadAudit();
+    void refreshOperationAudit();
   });
   auditForm.addEventListener("reset", () => {
     state.auditOffset = 0;
-    setTimeout(() => void refreshDownloadAudit(), 0);
+    setTimeout(() => void refreshOperationAudit(), 0);
   });
   document.querySelector("#download-audit-prev").addEventListener("click", () => {
     state.auditOffset = Math.max(0, state.auditOffset - 50);
-    void refreshDownloadAudit();
+    void refreshOperationAudit();
   });
   document.querySelector("#download-audit-next").addEventListener("click", () => {
     state.auditOffset = state.auditNextOffset;
-    void refreshDownloadAudit();
+    void refreshOperationAudit();
   });
   elements.rateLimitForm?.addEventListener("submit", handleSaveRateLimit);
   elements.newUserButton.addEventListener("click", openCreateUserDialog);
@@ -844,7 +844,7 @@ function showLogin(message = "") {
   state.recentNext = "";
   elements.recentList.replaceChildren();
   state.users = [];
-  downloadAuditRequestID++;
+  operationAuditRequestID++;
   state.usersTab = "accounts";
   state.auditOffset = 0;
   state.auditNextOffset = 0;
@@ -1573,7 +1573,7 @@ async function loadRecentPage(after) {
 }
 
 function refreshUsersView() {
-  if (state.usersTab === "downloads") return refreshDownloadAudit();
+  if (state.usersTab === "downloads") return refreshOperationAudit();
   return refreshUsers();
 }
 
@@ -1592,9 +1592,51 @@ function switchUsersTab(tab) {
   void refreshUsersView();
 }
 
-async function refreshDownloadAudit() {
+function operationLogRow(record) {
+  const { action = "download", kind, status, destination } = record;
+  const paths = record.paths || [];
+  const actions = {
+    download: kind === "zip" ? "打包下载" : "下载",
+    upload: "上传", rename: "重命名", move: "移动", delete: "删除",
+    mkdir: "新建文件夹", extract: "解压",
+  };
+  const results = {
+    complete: action === "download" ? "传输完成" : "成功",
+    partial: action === "download" ? "分段传输" : "部分完成",
+    interrupted: "已中断", failed: "失败",
+  };
+  const archive = action === "download" && kind === "zip";
+  const multiple = paths.length > 1;
+  const title = archive ? record.name : multiple ? `${paths.length} 个项目` : paths[0] || record.name || "—";
+  const target = action === "move" ? (destination ? destination + "/" : "/") : destination;
+  const size = action === "download" || (action === "upload" && status === "complete")
+    ? `<small>${formatBytes(record.bytes || 0)}</small>` : "";
+  let details = "";
+  if ((archive || multiple) && paths.length) {
+    const done = new Set(record.completed || []);
+    const items = paths.map(path => {
+      const result = done.size ? (done.has(path) ? "已完成 · " : "未完成 · ") : "";
+      return `<li>${result}${escapeHTML(path)}</li>`;
+    }).join("");
+    details = `<details><summary>查看明细（${paths.length} 项）</summary><ul>${items}</ul></details>`;
+  }
+  return `<div class="audit-row">
+    <div class="audit-filename">
+      <strong>${escapeHTML(record.username)}</strong>
+      <span>${escapeHTML(title)}</span>
+      ${target ? `<span class="audit-target">→ ${escapeHTML(target)}</span>` : ""}
+      ${details}
+    </div>
+    <span class="audit-action" data-action-type="${escapeHTML(action)}">${actions[action] || "文件操作"}${size}</span>
+    <span class="audit-network">${record.network === "external" ? "外网" : "局域网"}</span>
+    <span class="audit-status" data-status="${escapeHTML(status)}">${results[status] || "未知"}</span>
+    <time class="audit-time" datetime="${escapeHTML(record.finishedAt)}">${new Date(record.finishedAt).toLocaleString("zh-CN", { hour12: false })}</time>
+  </div>`;
+}
+
+async function refreshOperationAudit() {
   if (!isAdmin() || state.usersTab !== "downloads") return;
-  const requestID = ++downloadAuditRequestID;
+  const requestID = ++operationAuditRequestID;
   const form = document.querySelector("#download-audit-filters");
   const data = new FormData(form);
   const list = document.querySelector("#download-audit-list");
@@ -1603,7 +1645,7 @@ async function refreshDownloadAudit() {
   const next = document.querySelector("#download-audit-next");
   list.replaceChildren();
   message.hidden = false;
-  message.textContent = "正在读取下载记录…";
+  message.textContent = "正在读取操作日志…";
   prev.disabled = true;
   next.disabled = true;
   const filters = { offset: String(state.auditOffset) };
@@ -1617,30 +1659,19 @@ async function refreshDownloadAudit() {
     filters.until = day.toISOString();
   }
   try {
-    const response = await listDownloadAudit(filters);
-    if (requestID !== downloadAuditRequestID || !isAdmin() || state.usersTab !== "downloads") return;
+    const response = await listOperationAudit(filters);
+    if (requestID !== operationAuditRequestID || !isAdmin() || state.usersTab !== "downloads") return;
     const records = response.records || [];
-    const labels = {complete:"传输完成", partial:"分段传输", interrupted:"已中断", failed:"失败"};
-    list.innerHTML = records.map((record) => {
-      const paths = (record.paths || []).map((path) => `<li>${escapeHTML(path)}</li>`).join("");
-      const details = record.kind === "zip" && paths ? `<details><summary>查看所选文件 / 文件夹</summary><ul>${paths}</ul></details>` : "";
-      return `<div class="audit-row">
-        <div class="audit-filename"><strong>${escapeHTML(record.username)}</strong><span>${escapeHTML(record.name)}</span>${details}</div>
-        <span class="audit-bytes">${formatBytes(record.bytes || 0)}</span>
-        <span class="audit-network">${record.network === "external" ? "外网" : "局域网"}</span>
-        <span class="audit-status" data-status="${escapeHTML(record.status)}">${labels[record.status] || "未知"}</span>
-        <time class="audit-time" datetime="${escapeHTML(record.finishedAt)}">${formatDate(record.finishedAt)}</time>
-      </div>`;
-    }).join("");
+    list.innerHTML = records.map(operationLogRow).join("");
     message.hidden = records.length > 0;
-    message.textContent = "暂无符合条件的下载记录";
+    message.textContent = "暂无符合条件的操作日志";
     state.auditNextOffset = response.nextOffset;
     prev.disabled = state.auditOffset === 0;
     next.disabled = !response.hasMore;
     document.querySelector("#download-audit-page").textContent = `第 ${Math.floor(state.auditOffset / 50) + 1} 页`;
   } catch (error) {
-    if (requestID !== downloadAuditRequestID || !isAdmin()) return;
-    message.textContent = error?.message || "无法读取下载记录";
+    if (requestID !== operationAuditRequestID || !isAdmin()) return;
+    message.textContent = error?.message || "无法读取操作日志";
     prev.disabled = state.auditOffset === 0;
   }
 }

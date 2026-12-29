@@ -28,6 +28,10 @@ func (s *Server) handleExtractSelection(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusBadRequest, errors.New("解压请求格式错误"))
 		return
 	}
+	audit, finish := s.beginFileAudit(w, r, "extract", []string{request.Path}, "")
+	defer finish()
+	w = audit
+
 	targets, err := s.resolveSelectionTargets(paths, request.Directory, []string{request.Path})
 	if err != nil {
 		s.writeSelectionError(w, err)
@@ -71,6 +75,7 @@ func (s *Server) handleExtractSelection(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	audit.record.Destination = outputRelative
 	fileCount, totalSize, extractErr := extractZIPFiles(reader.File, outputAbsolute, s.config.MaxUploadSize)
 	if extractErr != nil {
 		_ = os.RemoveAll(outputAbsolute)

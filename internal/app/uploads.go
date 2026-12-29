@@ -183,7 +183,7 @@ func (s *Server) handleCreateUpload(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Upload-Length", strconv.FormatInt(request.Size, 10))
 
 	if request.Size == 0 {
-		file, err := s.uploads.complete(metadata)
+		file, err := s.completeAuditedUpload(r, metadata)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, errors.New("无法保存空文件"))
 			return
@@ -377,7 +377,7 @@ func (s *Server) handlePatchUpload(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, errors.New("上传完成但刷盘失败"))
 			return
 		}
-		completedFile, err := s.uploads.complete(metadata)
+		completedFile, err := s.completeAuditedUpload(r, metadata)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, errors.New("上传完成但文件落盘失败"))
 			return

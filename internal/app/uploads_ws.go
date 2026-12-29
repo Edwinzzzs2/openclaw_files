@@ -313,7 +313,7 @@ func (s *Server) handleUploadWebSocket(w http.ResponseWriter, r *http.Request) {
 				_ = sendJSON(wsChunkAck{Type: "error", Error: "上传分块不完整"})
 				return
 			}
-			ack, commitErr := s.commitUploadedChunk(id, chunkOffset, chunkLength)
+			ack, commitErr := s.commitUploadedChunk(r, id, chunkOffset, chunkLength)
 			if commitErr != nil {
 				_ = sendJSON(wsChunkAck{Type: "error", Error: commitErr.Error()})
 				return
@@ -331,7 +331,7 @@ func (s *Server) handleUploadWebSocket(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *Server) commitUploadedChunk(id string, offset, length int64) (wsChunkAck, error) {
+func (s *Server) commitUploadedChunk(r *http.Request, id string, offset, length int64) (wsChunkAck, error) {
 	unlock := s.uploads.lock(id)
 	defer unlock()
 
@@ -369,7 +369,7 @@ func (s *Server) commitUploadedChunk(id string, offset, length int64) (wsChunkAc
 		if err := syncFile(s.uploads.partPath(id)); err != nil {
 			return wsChunkAck{}, errors.New("上传完成但刷盘失败")
 		}
-		completedFile, err := s.uploads.complete(metadata)
+		completedFile, err := s.completeAuditedUpload(r, metadata)
 		if err != nil {
 			return wsChunkAck{}, errors.New("上传完成但文件落盘失败")
 		}

@@ -133,6 +133,10 @@ func (s *Server) handleCreateFolder(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, errors.New("新建文件夹请求格式错误"))
 		return
 	}
+	audit, finish := s.beginFileAudit(w, r, "mkdir", []string{joinRelativePath(request.Path, request.Name)}, "")
+	defer finish()
+	w = audit
+
 	name, err := cleanFileName(request.Name)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err)

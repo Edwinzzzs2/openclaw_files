@@ -30,6 +30,10 @@ func (s *Server) handleRenameSelection(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, errors.New("重命名请求格式错误"))
 		return
 	}
+	audit, finish := s.beginFileAudit(w, r, "rename", []string{request.Path}, request.Name)
+	defer finish()
+	w = audit
+
 	name, err := cleanFileName(request.Name)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err)
@@ -43,6 +47,7 @@ func (s *Server) handleRenameSelection(w http.ResponseWriter, r *http.Request) {
 	target := targets[0]
 	newRelative := path.Join(path.Dir("/"+target.relative), name)
 	newRelative = strings.TrimPrefix(newRelative, "/")
+	audit.record.Destination = newRelative
 	if newRelative == target.relative {
 		writeError(w, http.StatusBadRequest, errors.New("新名称与当前名称相同"))
 		return
@@ -95,10 +100,18 @@ func (s *Server) handleMoveSelection(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, errors.New("移动请求格式错误"))
 		return
 	}
+	audit, finish := s.beginFileAudit(w, r, "move", request.Paths, request.Destination)
+	defer finish()
+	w = audit
+
 	targets, err := s.resolveSelectionTargets(paths, request.Directory, request.Paths)
 	if err != nil {
 		s.writeSelectionError(w, err)
 		return
+	}
+	audit.record.Paths = make([]string, 0, len(targets))
+	for _, target := range targets {
+		audit.record.Paths = append(audit.record.Paths, target.relative)
 	}
 	destination, destinationAbsolute, err := paths.resolveExisting(request.Destination)
 	if err != nil {
@@ -110,6 +123,7 @@ func (s *Server) handleMoveSelection(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, errors.New("移动目标目录不存在"))
 		return
 	}
+	audit.record.Destination = destination
 	currentDirectory, _, err := paths.resolveExisting(request.Directory)
 	if err != nil {
 		s.writePathError(w, err)
@@ -161,6 +175,7 @@ func (s *Server) handleMoveSelection(w http.ResponseWriter, r *http.Request) {
 		if err := os.Rename(operation.fromAbsolute, operation.toAbsolute); err != nil {
 			for index := len(moved) - 1; index >= 0; index-- {
 				if rollbackErr := os.Rename(moved[index].toAbsolute, moved[index].fromAbsolute); rollbackErr != nil {
+					audit.record.Completed = append(audit.record.Completed, moved[index].fromRelative)
 					log.Printf("rollback move %s: %v", moved[index].toRelative, rollbackErr)
 				}
 			}

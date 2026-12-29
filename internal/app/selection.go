@@ -247,10 +247,18 @@ func (s *Server) handleDeleteSelection(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, errors.New("删除选择格式错误"))
 		return
 	}
+	audit, finish := s.beginFileAudit(w, r, "delete", request.Paths, "")
+	defer finish()
+	w = audit
+
 	targets, err := s.resolveSelectionTargets(paths, request.Directory, request.Paths)
 	if err != nil {
 		s.writeSelectionError(w, err)
 		return
+	}
+	audit.record.Paths = make([]string, 0, len(targets))
+	for _, target := range targets {
+		audit.record.Paths = append(audit.record.Paths, target.relative)
 	}
 	deleted := make([]string, 0, len(targets))
 	for _, target := range targets {
@@ -273,6 +281,7 @@ func (s *Server) handleDeleteSelection(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		deleted = append(deleted, relative)
+		audit.record.Completed = deleted
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"deleted": deleted})
 }

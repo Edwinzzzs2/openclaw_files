@@ -60,8 +60,8 @@ export function logout() {
   return apiFetch("/api/auth/logout", { method: "POST" });
 }
 
-export function listDownloadAudit(filters) {
-  return apiFetch("/api/admin/download-audit?" + new URLSearchParams(filters));
+export function listOperationAudit(filters) {
+  return apiFetch("/api/admin/operation-audit?" + new URLSearchParams(filters));
 }
 
 export function listUsers() {

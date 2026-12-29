@@ -20,16 +20,19 @@ const (
 )
 
 type downloadAuditRecord struct {
-	Username   string    `json:"username"`
-	Name       string    `json:"name"`
-	Paths      []string  `json:"paths"`
-	Kind       string    `json:"kind"`
-	Network    string    `json:"network"`
-	Bytes      int64     `json:"bytes"`
-	Status     string    `json:"status"`
-	HTTPStatus int       `json:"httpStatus"`
-	StartedAt  time.Time `json:"startedAt"`
-	FinishedAt time.Time `json:"finishedAt"`
+	Action      string    `json:"action,omitempty"`
+	Destination string    `json:"destination,omitempty"`
+	Completed   []string  `json:"completed,omitempty"`
+	Username    string    `json:"username"`
+	Name        string    `json:"name"`
+	Paths       []string  `json:"paths"`
+	Kind        string    `json:"kind"`
+	Network     string    `json:"network"`
+	Bytes       int64     `json:"bytes"`
+	Status      string    `json:"status"`
+	HTTPStatus  int       `json:"httpStatus"`
+	StartedAt   time.Time `json:"startedAt"`
+	FinishedAt  time.Time `json:"finishedAt"`
 }
 
 type downloadAuditStore struct {
@@ -91,12 +94,16 @@ func (s *downloadAuditStore) append(record downloadAuditRecord) error {
 }
 
 type downloadAuditFilter struct {
+	downloadsOnly              bool
 	username, filename, status string
 	from, until                time.Time
 	offset                     int
 }
 
 func (f downloadAuditFilter) matches(r downloadAuditRecord) bool {
+	if f.downloadsOnly && r.Action != "download" {
+		return false
+	}
 	if f.username != "" && !strings.Contains(strings.ToLower(r.Username), f.username) {
 		return false
 	}
@@ -110,7 +117,7 @@ func (f downloadAuditFilter) matches(r downloadAuditRecord) bool {
 		return false
 	}
 	if f.filename != "" {
-		if strings.Contains(strings.ToLower(r.Name), f.filename) {
+		if strings.Contains(strings.ToLower(r.Name), f.filename) || strings.Contains(strings.ToLower(r.Destination), f.filename) {
 			return true
 		}
 		for _, p := range r.Paths {
@@ -160,7 +167,13 @@ func (s *downloadAuditStore) list(f downloadAuditFilter) ([]downloadAuditRecord,
 		scanner.Buffer(make([]byte, 64*1024), 8*1024*1024)
 		for scanner.Scan() {
 			var r downloadAuditRecord
-			if json.Unmarshal(scanner.Bytes(), &r) == nil && f.matches(r) {
+			if json.Unmarshal(scanner.Bytes(), &r) != nil {
+				continue
+			}
+			if r.Action == "" {
+				r.Action = "download" // Legacy download-only logs.
+			}
+			if f.matches(r) {
 				matches = append(matches, r)
 			}
 		}
@@ -183,7 +196,7 @@ func (s *downloadAuditStore) list(f downloadAuditFilter) ([]downloadAuditRecord,
 	return out, false, nil
 }
 
-func (s *Server) handleListDownloadAudit(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleListOperationAudit(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.requireAdmin(w, r); !ok {
 		return
 	}
@@ -195,6 +208,7 @@ func (s *Server) handleListDownloadAudit(w http.ResponseWriter, r *http.Request)
 	q := r.URL.Query()
 	f := downloadAuditFilter{username: strings.ToLower(strings.TrimSpace(q.Get("username"))), filename: strings.ToLower(strings.TrimSpace(q.Get("filename"))), status: q.Get("status")}
 	var err error
+	f.downloadsOnly = r.URL.Path == "/api/admin/download-audit"
 	if raw := q.Get("from"); raw != "" {
 		f.from, err = time.Parse(time.RFC3339, raw)
 		if err != nil {
@@ -229,7 +243,7 @@ func (s *Server) handleListDownloadAudit(w http.ResponseWriter, r *http.Request)
 	records, more, err := s.downloadAudit.list(f)
 	if err != nil {
 		log.Printf("read download audit: %v", err)
-		writeError(w, http.StatusInternalServerError, errors.New("无法读取下载记录"))
+		writeError(w, http.StatusInternalServerError, errors.New("无法读取操作日志"))
 		return
 	}
 	w.Header().Set("Cache-Control", "private, no-store")
@@ -273,7 +287,7 @@ func (w *downloadAuditWriter) Flush() {
 
 func (s *Server) beginDownloadAudit(w http.ResponseWriter, r *http.Request, principal authPrincipal, name, kind string, paths []string) (*downloadAuditWriter, func()) {
 	writer := &downloadAuditWriter{ResponseWriter: w}
-	record := downloadAuditRecord{Username: principal.Username, Name: name, Kind: kind, Paths: paths, Network: "lan", StartedAt: time.Now().UTC()}
+	record := downloadAuditRecord{Action: "download", Username: principal.Username, Name: name, Kind: kind, Paths: paths, Network: "lan", StartedAt: time.Now().UTC()}
 	if s.downloadLimiter.isExternalRequest(r) {
 		record.Network = "external"
 	}
