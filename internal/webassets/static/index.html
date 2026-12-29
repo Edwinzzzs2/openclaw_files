@@ -5,12 +5,13 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
   <meta name="theme-color" content="#f5f5f7" />
   <meta name="description" content="上传文件到服务器并复制绝对路径" />
+  <meta name="application-name" content="ClawFiles" />
+  <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="ClawFiles" />
   <link rel="manifest" href="/manifest.webmanifest" />
-  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
-  <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon-180x180.png" />
   <link rel="icon" href="/icon-192.png" sizes="192x192" type="image/png" />
   <link rel="stylesheet" href="/styles.css" />
   <title>ClawFiles</title>
@@ -20,7 +21,7 @@
     <div class="login-ambient" aria-hidden="true"></div>
     <form class="login-panel" id="login-form">
       <div class="login-icon-wrap">
-        <img class="login-app-icon" src="/icon-192.png" alt="ClawFiles" width="74" height="74" />
+        <img class="login-app-icon" src="/apple-touch-icon-180x180.png" alt="ClawFiles" width="74" height="74" />
       </div>
       <div class="login-heading">
         <h1>Claw<span>Files</span></h1>
@@ -53,7 +54,7 @@
     <header class="topbar">
       <div class="topbar-inner">
         <a class="brand" href="#uploads" aria-label="ClawFiles 首页">claw<span>files</span></a>
-        <span class="app-version-pill" data-app-version>v1.0.13</span>
+        <span class="app-version-pill" data-app-version>v1.0.14</span>
         <div class="server-status" id="transfer-status" data-route="checking" aria-live="polite">
           <span class="status-mark" aria-hidden="true"></span>
           <span id="transfer-status-text">检测中</span>

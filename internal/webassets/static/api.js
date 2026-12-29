@@ -30,7 +30,7 @@ export async function apiFetch(path, options = {}) {
     credentials: "same-origin",
   });
 
-  if (response.status === 401) {
+  if (response.status === 401 && path !== "/api/auth/login" && !options.signal?.aborted) {
     window.dispatchEvent(new CustomEvent("clawfiles:auth-required"));
   }
 

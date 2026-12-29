@@ -276,6 +276,7 @@ const elements = {
 let toastTimer;
 let openclawPollTimer = 0;
 let transferRouteCheckID = 0;
+let transferDiscovery = null;
 let lastTransferRouteCheck = 0;
 let swRegistration = null;
 let waitingServiceWorker = null;
@@ -549,7 +550,9 @@ function bindEvents() {
   });
 
   elements.previewDialog.addEventListener("close", clearPreview);
-  window.addEventListener("clawfiles:auth-required", () => showLogin("登录状态已失效"));
+  window.addEventListener("clawfiles:auth-required", () => {
+    if (!elements.appShell.hidden) showLogin("登录状态已失效");
+  });
   window.addEventListener("hashchange", () => {
     const requested = location.hash.replace(/^#/, "");
     if (allowedViews().includes(requested)) {
@@ -639,6 +642,7 @@ async function handleLogin(event) {
   try {
     const username = elements.usernameInput.value.trim();
     const result = await login(username, elements.passwordInput.value);
+    if (!result?.authenticated) throw new Error("未能确认登录状态，请重试");
     elements.passwordInput.value = "";
     await enterApplication(
       result?.user || null,
@@ -734,14 +738,17 @@ async function enterApplication(user = null, openclawEnabled = false, tokenUsage
 }
 
 async function detectTransferRoute() {
+  // pageshow and network events can fire before session() completes.
+  if (elements.appShell.hidden || transferDiscovery) return;
   const checkID = ++transferRouteCheckID;
   if (state.transferRoute === "checking") {
     renderTransferStatus("checking");
   }
 
   let transfer;
+  const controller = new AbortController();
+  transferDiscovery = controller;
   try {
-    const controller = new AbortController();
     const timeout = setTimeout(
       () => controller.abort(),
       TRANSFER_DISCOVERY_TIMEOUT,
@@ -754,7 +761,10 @@ async function detectTransferRoute() {
   } catch {
     if (checkID === transferRouteCheckID) renderTransferStatus("stable");
     return;
+  } finally {
+    if (transferDiscovery === controller) transferDiscovery = null;
   }
+  if (checkID !== transferRouteCheckID) return;
 
   const lanOrigin = transfer.lanBaseUrl || "";
   const stunOrigin = transfer.stunBaseUrl || transfer.baseUrl || "";
@@ -767,7 +777,7 @@ async function detectTransferRoute() {
     route = "stun";
   }
   if (checkID === transferRouteCheckID) renderTransferStatus(route);
-  if (lanOrigin && !lanAvailable) {
+  if (checkID === transferRouteCheckID && lanOrigin && !lanAvailable) {
     void recoverLANRoute(lanOrigin, checkID);
   }
 }
@@ -822,6 +832,9 @@ function renderTransferStatus(route) {
 }
 
 function showLogin(message = "") {
+  transferRouteCheckID++;
+  transferDiscovery?.abort();
+  transferDiscovery = null;
   stopOpenClawPolling();
   applyUserState(null, false, false);
   state.currentPath = "";

@@ -1,4 +1,4 @@
-const CACHE_NAME = "clawfiles-shell-v61";
+const CACHE_NAME = "clawfiles-shell-v62";
 const LEGACY_AUTO_ACTIVATE_MAX_VERSION = 37;
 const LAN_CONNECT_TIMEOUT = 2500;
 const STUN_CONNECT_TIMEOUT = 7000;
@@ -12,6 +12,9 @@ const APP_SHELL = [
   "/manifest.webmanifest",
   "/icon.svg",
   "/apple-touch-icon.png",
+  "/apple-touch-icon-180x180.png",
+  "/apple-touch-icon-precomposed.png",
+  "/favicon.ico",
   "/icon-192.png",
   "/icon-512.png",
 ];

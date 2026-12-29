@@ -16,7 +16,7 @@ import (
 var staticFiles embed.FS
 
 // AppVersion is the user-visible release version displayed in the UI and /api/health.
-const AppVersion = "1.0.13"
+const AppVersion = "1.0.14"
 
 var (
 	versionOnce sync.Once
@@ -55,6 +55,15 @@ func Handler() http.Handler {
 	fileServer := http.FileServer(http.FS(content))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requestPath := strings.TrimPrefix(path.Clean(r.URL.Path), "/")
+		// Serve real icons for home-screen probes even without a session.
+		switch requestPath {
+		case "apple-touch-icon-precomposed.png", "apple-touch-icon-180x180.png", "apple-touch-icon-180x180-precomposed.png":
+			requestPath = "apple-touch-icon.png"
+		case "favicon.ico":
+			requestPath = "icon-192.png"
+		case "manifest.webmanifest":
+			w.Header().Set("Content-Type", "application/manifest+json")
+		}
 		serveIndex := requestPath == "" || requestPath == "." || requestPath == "index.html"
 		info, err := fs.Stat(content, requestPath)
 		if err != nil || info.IsDir() {
